@@ -45,6 +45,14 @@ struct FBangoYapLineData
 	FString TargetText;
 	/** Sets a field (FBangoNodeDecoratorContext::SetFieldValue); unbound where the node can't be changed. */
 	TFunction<bool(int32 FieldIndex, const FString& Value, FString& OutError)> SetFieldValue;
+	/** The statement as written (the layout's fields are offsets into it). */
+	FString NodeText;
+	/**
+	 * Replaces the whole statement with another (as written), for the child-safe toggle, which turns a Say into a
+	 * SayM and back. Set by the row's owner where it can (a line drawn in its entry's row); unbound elsewhere (a
+	 * line's own node: BangoScripts request 11), which leaves the toggle off.
+	 */
+	TFunction<bool(const FString& NewStatement, FString& OutError)> ReplaceStatement;
 
 	static FBangoYapLineData FromContext(const struct FBangoNodeDecoratorContext& Context);
 
@@ -138,6 +146,11 @@ public:
 private:
 	TSharedRef<SWidget> MakeSpeaker();
 	TSharedRef<SWidget> MakeMoodColumn();
+	/** The column left of the portrait (as Yap's): the child-safe toggle (not for an AddPrompt) above the mood. */
+	TSharedRef<SWidget> MakeLeftColumn();
+	/** Yap's child-safe toggle (Icon_Baby): a Say becomes a SayM (the child-safe text a copy of the text, its key the line ID's), and back. */
+	TSharedRef<SWidget> MakeChildSafeToggle();
+	void ToggleChildSafe();
 	TSharedRef<SWidget> MakeTextColumn();
 	TSharedRef<SWidget> MakeDialogueText();
 	TSharedRef<SWidget> MakeTitleText();

@@ -3,6 +3,7 @@
 #include "BangoNodeDecorator.h"
 #include "BangoYapEditorStyle.h"
 #include "BangoYapLineTiming.h"
+#include "BangoYapGraphNodeAccess.h"
 #include "SBangoYapEntryStatements.h"
 #include "SBangoYapLineSettings.h"
 #include "Editor.h"
@@ -627,6 +628,20 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 
 	// The entry's buttons, shown while the pointer's over its condition row.
 	TSharedRef<SHorizontalBox> Tools = SNew(SHorizontalBox);
+	// Adding a line (or option) at the end of an entry drawn in its row: the only way into an empty one.
+	if (bInRow)
+	{
+		if (TFunction<void()> Append = SBangoYapEntryStatements::MakeAppendAction(Context, Entry))
+		{
+			const bool bPromptEntry = Context.CommandName == TEXT("Prompt");
+			Tools->AddSlot().AutoWidth().Padding(Tools->NumSlots() > 1 ? 2.0f : 0.0f, 0, 0, 0)
+			[
+				SBangoYapEntryStatements::MakeRowControl(TEXT("Icons.Plus"),
+					bPromptEntry ? LOCTEXT("Entry_AddOption", "Add an option at the end of the entry") : LOCTEXT("Entry_AddLine", "Add a line at the end of the entry"),
+					Append, true, 12.0f)
+			];
+		}
+	}
 	if (!bDefault && Context.MoveEntry)
 	{
 		TFunction<void(int32, int32)> MoveEntry = Context.MoveEntry;
@@ -691,7 +706,13 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		// Each control: a 12 px icon in 3 px of padding, with 2 px between them.
 		const int32 ControlCount = Tools->NumSlots();
 		const float ControlsWidth = ControlCount * 18.0f + FMath::Max(0, ControlCount - 1) * 2.0f;
-		const float Reach = ControlsWidth + ControlsGap;
+		// The controls 2 px nearer the node than the gap alone puts them, in a holder 4 px wider than them each side
+		// (reaching 4 px into the row), so the pointer stays over the row or the holder all the way across. Not taller
+		// than them: the condition row is about as tall as they are, and a taller holder would squash them.
+		constexpr float Nudge = 2.0f;
+		constexpr float HoverMargin = 6.0f;
+		const float ControlsLeft = ControlsWidth + ControlsGap - Nudge;
+		const float Reach = ControlsLeft + HoverMargin;
 		ConditionRow->AddSlot()
 		.HAlign(HAlign_Left)
 		.VAlign(VAlign_Center)
@@ -699,13 +720,16 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		[
 			SNew(SBorder)
 			.BorderImage(FAppStyle::GetNoBrush())
-			.Padding(FMargin(0, 0, ControlsGap, 0))
+			.Padding(FMargin(HoverMargin, 0, FMath::Max(0.0f, ControlsLeft - ControlsWidth) + HoverMargin, 0))
 			.Cursor(EMouseCursor::Default)
 			.Visibility_Lambda([WeakRow]()
 			{
+				// Shown while the node is selected (clicking one selects it, as Yap's), or while the pointer's over the
+				// condition row or the controls; not while a game plays in the editor.
 				const TSharedPtr<SOverlay> Pinned = WeakRow.Pin();
 				const bool bPlaying = GEditor && GEditor->PlayWorld;
-				return Pinned.IsValid() && Pinned->IsHovered() && !bPlaying ? EVisibility::Visible : EVisibility::Collapsed;
+				const bool bShown = Pinned.IsValid() && (Pinned->IsHovered() || BangoYapGraphNodeAccess::IsOwningNodeSelected(Pinned));
+				return bShown && !bPlaying ? EVisibility::Visible : EVisibility::Collapsed;
 			})
 			[
 				Tools

@@ -8,10 +8,10 @@ struct FBangoNodeDecoratorContext;
 /**
  * The lines or options of one entry of a Speech or Prompt, drawn in the entry's row (Bango v0.143,
  * IBangoNodeDecorator::DrawsEntryStatements) rather than as nodes wired from its pin: each statement is an
- * SBangoYapLineRow, as its own node would be (it edits the line in place), with, on hover, buttons hanging outside the
- * node at its left (as Yap's fragment controls) to move it up, remove it, move it down (into the entry before or after
- * at the ends) and disable it; an AddPrompt's output pin (to its
- * block) is at its right end, on the node's edge (Bango v0.144, MakePinWidget). Under them, buttons to add a line (Say), a mature line (SayM) or an option (AddPrompt).
+ * SBangoYapLineRow, as its own node would be (it edits the line in place), with, on hover (or while the node is selected),
+ * buttons hanging outside the node at its left (as Yap's fragment controls), in three rows: insert above | move up,
+ * delete | disable, insert below | move down (moving goes into the entry before or after at the ends); an AddPrompt's output pin (to its
+ * block) is at its right end, on the node's edge (Bango v0.144, MakePinWidget). A line (Say) or an option (AddPrompt) is added with the insert controls, or at the end with the + in the entry's condition row; a line's child-safe toggle (in its row) makes it a SayM.
  *
  * A disabled statement is faded; a statement's comment is its tooltip; an error gives it a red outline (the error's
  * in the tooltip). While the debugger follows a copy of the script at one of them, it has Yap's fragment highlight; a
@@ -36,18 +36,33 @@ public:
 	 */
 	static TSharedRef<SWidget> MakeRowControl(const FName& Icon, const FText& ToolTipText, TFunction<void()> OnClicked, bool bEnabled, float IconSize);
 
+	/**
+	 * What the + in an entry's condition row does: adds a line (Say) or, in a Prompt, an option (AddPrompt) at the end
+	 * of entry Entry, said by the speaker of the nearest line. Null if statements can't be added.
+	 */
+	static TFunction<void()> MakeAppendAction(const FBangoNodeDecoratorContext& Context, int32 Entry);
+
 	/** Must be made in MakeRowsArea (the statements' pins are placed there, at the rows' right ends: the node's edge). */
 	void Construct(const FArguments& InArgs, const FBangoNodeDecoratorContext& Context, int32 InEntry);
 
 private:
 	TSharedRef<SWidget> MakeStatement(const FBangoNodeDecoratorContext& Context, int32 Index);
-	TSharedRef<SWidget> MakeAddButtons();
 
 	/** A new statement's text: a new line ID, said by the speaker of the line before it (or of any line in the node). */
-	FString MakeNewStatement(const TCHAR* Command) const;
-	void Insert(const TCHAR* Command);
+	FString MakeNewStatement(const TCHAR* Command, int32 Index) const;
+	/** A new statement's text: a new line ID, said by Target ("" when there's none, to be picked from the portrait). */
+	static FString MakeStatementText(const TCHAR* Command, const FString& Target);
+	/** The speaker to give a statement added to entry Entry: its last line's, else the nearest entry's. */
+	static FString FindNewTarget(const FBangoNodeDecoratorContext& Context, int32 Entry);
+	void Insert(const TCHAR* Command, int32 Index);
 	void Move(int32 Index, int32 Delta);
 	void Remove(int32 Index);
+	/**
+	 * Statement Index replaced by NewStatement (a Say turned into a SayM, or back): inserted after it, then it removed.
+	 * Two undoable changes, and its comment doesn't come with it, until BangoScripts can replace a statement's text
+	 * in one go (request 11).
+	 */
+	bool Replace(int32 Index, const FString& NewStatement, bool bDisabled, FString& OutError);
 	void SetDisabled(int32 Index, bool bDisabled);
 	static void Report(bool bDone, const FString& Error);
 
@@ -58,6 +73,8 @@ private:
 	TArray<bool> EntryDraws;
 	/** The speaker to give a new line: the last line's target as written. */
 	FString NewTarget;
+	/** Each statement's target as written (in this entry), for a statement inserted beside it. */
+	TArray<FString> StatementTargets;
 
 	TFunction<bool(int32, int32, const FString&, FString&)> InsertEntryStatement;
 	TFunction<bool(int32, int32, FString&)> RemoveEntryStatement;

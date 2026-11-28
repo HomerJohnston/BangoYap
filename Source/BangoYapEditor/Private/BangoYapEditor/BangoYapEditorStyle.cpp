@@ -26,6 +26,7 @@ const FName FBangoYapEditorStyle::Icon_TextTime(TEXT("BangoYap.Icon_TextTime"));
 const FName FBangoYapEditorStyle::Icon_AudioTime(TEXT("BangoYap.Icon_AudioTime"));
 const FName FBangoYapEditorStyle::Icon_Timer(TEXT("BangoYap.Icon_Timer"));
 const FName FBangoYapEditorStyle::Icon_CrossX(TEXT("BangoYap.Icon_CrossX"));
+const FName FBangoYapEditorStyle::Icon_Baby(TEXT("BangoYap.Icon_Baby"));
 const FName FBangoYapEditorStyle::Icon_Default(TEXT("BangoYap.Icon_Default"));
 const FName FBangoYapEditorStyle::Bar_NormalPadding(TEXT("BangoYap.Bar_NormalPadding"));
 const FName FBangoYapEditorStyle::Bar_NegativePadding(TEXT("BangoYap.Bar_NegativePadding"));
@@ -74,6 +75,7 @@ void FBangoYapEditorStyle::Initialize()
 	Style->Set(Icon_AudioTime, new FSlateImageBrush(Style->RootToContentDir(TEXT("DialogueNodeIcons/AudioTime"), TEXT(".png")), FVector2f(16.0f, 16.0f)));
 	Style->Set(Icon_Timer, new FSlateImageBrush(Style->RootToContentDir(TEXT("DialogueNodeIcons/Timer"), TEXT(".png")), FVector2f(16.0f, 16.0f)));
 	Style->Set(Icon_CrossX, new FSlateVectorImageBrush(Style->RootToContentDir(TEXT("Icon_CrossX"), TEXT(".svg")), FVector2f(16.0f, 16.0f)));
+	Style->Set(Icon_Baby, new FSlateVectorImageBrush(Style->RootToContentDir(TEXT("Icon_Baby"), TEXT(".svg")), FVector2f(16.0f, 16.0f)));
 	if (const FSlateBrush* Settings = FAppStyle::GetBrush(TEXT("ProjectSettings.TabIcon")))
 	{
 		Style->Set(Icon_Default, new FSlateVectorImageBrush(Settings->GetResourceName().ToString(), FVector2f(16.0f, 16.0f)));

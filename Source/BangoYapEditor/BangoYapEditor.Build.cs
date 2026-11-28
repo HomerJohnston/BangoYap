@@ -24,6 +24,7 @@ public class BangoYapEditor : ModuleRules
 				"InputCore",
 				"UnrealEd",
 				"EditorWidgets",
+				"GraphEditor",
 				"Projects",
 				"AssetRegistry",
 				"GameplayTags",

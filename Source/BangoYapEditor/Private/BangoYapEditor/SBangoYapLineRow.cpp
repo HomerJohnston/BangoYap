@@ -53,6 +53,7 @@ FBangoYapLineData FBangoYapLineData::FromContext(const FBangoNodeDecoratorContex
 	const FBangoNodeLayout& Layout = *Context.Layout;
 	Data.Layout = Layout;
 	Data.SetFieldValue = Context.SetFieldValue;
+	Data.NodeText = Context.NodeText;
 	Data.TargetText = GetFieldText(Layout, TEXT("Target"));
 
 	Data.Target = ParseSpeakerTarget(Data.TargetText);
@@ -334,7 +335,7 @@ void SBangoYapLineRow::Construct(const FArguments& InArgs)
 						SNew(SBangoYapDetailSwitch)
 						.HighDetail()
 						[
-							MakeMoodColumn()
+							MakeLeftColumn()
 						]
 					]
 				]
@@ -684,6 +685,174 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeMoodColumn()
 		[
 			Icon
 		];
+}
+
+namespace BangoYapLineRowPrivate
+{
+	/**
+	 * The statement with Say turned into SayM (a child-safe text added after the text: a copy of it, its key the line
+	 * ID's child-safe key), or SayM into Say (its child-safe text taken out). False, with why, if it can't be done.
+	 */
+	static bool MakeChildSafeSwap(const FBangoYapLineData& Data, FString& Out, FString& OutError)
+	{
+		const FString& Text = Data.NodeText;
+		const int32 TextIndex = FindField(Data.Layout, Data.bMature ? TEXT("MatureText") : TEXT("Text"));
+		if (TextIndex == INDEX_NONE || !Data.Layout.Fields[TextIndex].bPresent)
+		{
+			OutError = TEXT("the line has no text.");
+			return false;
+		}
+		const FBangoNodeField& TextField = Data.Layout.Fields[TextIndex];
+		if (TextField.Begin <= 0 || TextField.End > Text.Len())
+		{
+			OutError = TEXT("the line's text couldn't be found in it.");
+			return false;
+		}
+
+		// The command's name: the word before the '(' that the text follows.
+		int32 Paren = INDEX_NONE;
+		for (int32 i = TextField.Begin - 1; i >= 0; --i)
+		{
+			if (Text[i] == TEXT('('))
+			{
+				Paren = i;
+				break;
+			}
+		}
+		int32 NameEnd = Paren;
+		while (NameEnd > 0 && FChar::IsWhitespace(Text[NameEnd - 1]))
+		{
+			--NameEnd;
+		}
+		int32 NameBegin = NameEnd;
+		while (NameBegin > 0 && (FChar::IsAlnum(Text[NameBegin - 1]) || Text[NameBegin - 1] == TEXT('_')))
+		{
+			--NameBegin;
+		}
+		if (Paren == INDEX_NONE || Text.Mid(NameBegin, NameEnd - NameBegin) != Data.CommandName)
+		{
+			OutError = FString::Printf(TEXT("couldn't find %s in it."), *Data.CommandName);
+			return false;
+		}
+
+		const FString Between = Text.Mid(NameEnd, TextField.End - NameEnd); // `(TEXT("XMS010", "..."))`'s start, up to the text's end
+		if (!Data.bMature)
+		{
+			// The child-safe text starts as a copy of the text, keyed as BangoYap expects (the line ID's child-safe key).
+			FString ChildSafe = TextField.Text;
+			if (Data.Text.bLiteral)
+			{
+				FBangoTextLiteral Literal = Data.Text.Literal;
+				Literal.bInvariant = Data.Text.Key.IsEmpty();
+				Literal.Key = Literal.bInvariant ? FString() : MakeChildSafeKey(Data.Text.Key);
+				ChildSafe = Bango::MakeTextLiteral(Literal);
+			}
+			Out = Text.Left(NameBegin) + TEXT("SayM") + Between + TEXT(", ") + ChildSafe + Text.Mid(TextField.End);
+			return true;
+		}
+
+		const int32 ChildSafeIndex = FindField(Data.Layout, TEXT("ChildSafeText"));
+		if (ChildSafeIndex == INDEX_NONE || !Data.Layout.Fields[ChildSafeIndex].bPresent || Data.Layout.Fields[ChildSafeIndex].Begin < TextField.End)
+		{
+			OutError = TEXT("its child-safe text couldn't be found.");
+			return false;
+		}
+		// From the text's end to the child-safe text's end: `, TEXT("XMS010_ChildSafe", "...")`.
+		Out = Text.Left(NameBegin) + TEXT("Say") + Between + Text.Mid(Data.Layout.Fields[ChildSafeIndex].End);
+		return true;
+	}
+}
+
+TSharedRef<SWidget> SBangoYapLineRow::MakeLeftColumn()
+{
+	TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
+	if (!Data.bPrompt)
+	{
+		Box->AddSlot()
+		.AutoHeight()
+		.HAlign(HAlign_Center)
+		.Padding(0, 0, 0, 2)
+		[
+			MakeChildSafeToggle()
+		];
+	}
+	Box->AddSlot()
+	.AutoHeight()
+	.HAlign(HAlign_Center)
+	.Padding(0, Data.bPrompt ? 0 : 2, 0, 0)
+	[
+		MakeMoodColumn()
+	];
+	return Box;
+}
+
+TSharedRef<SWidget> SBangoYapLineRow::MakeChildSafeToggle()
+{
+	// As Yap's: light blue with both texts, red with one missing; grey for a line with no child-safe text.
+	const bool bComplete = Data.bMature && Data.Text.bPresent && Data.ChildSafeText.bPresent
+		&& !(Data.Text.bLiteral && Data.Text.Source.IsEmpty()) && !(Data.ChildSafeText.bLiteral && Data.ChildSafeText.Source.IsEmpty());
+	const FLinearColor IconColor = !Data.bMature ? BangoYapColor::LightGray.CopyWithNewOpacity(0.5f) : bComplete ? BangoYapColor::LightBlue : BangoYapColor::Red;
+	const bool bCanSwap = CanEdit() && (bool)Data.ReplaceStatement;
+
+	FText ToggleToolTip;
+	if (!bCanSwap)
+	{
+		ToggleToolTip = Data.bMature
+			? LOCTEXT("ChildSafe_OnFixed", "Has a child-safe text (SayM). Change the command to Say to take it out (a line on its own node can't be switched from here yet).")
+			: LOCTEXT("ChildSafe_OffFixed", "No child-safe text (Say). Change the command to SayM to add one (a line on its own node can't be switched from here yet).");
+	}
+	else
+	{
+		ToggleToolTip = Data.bMature
+			? LOCTEXT("ChildSafe_On", "Has a child-safe text (SayM): Shift shows it. Click to take it out (Say).")
+			: LOCTEXT("ChildSafe_Off", "No child-safe text (Say). Click to add one (SayM), starting as a copy of the text.");
+	}
+
+	return SNew(SBox)
+		.WidthOverride(22)
+		.HeightOverride(22)
+		[
+			SNew(SButton)
+			.Cursor(EMouseCursor::Default)
+			.ButtonStyle(FAppStyle::Get(), "SimpleButton")
+			.ContentPadding(0)
+			.HAlign(HAlign_Center)
+			.VAlign(VAlign_Center)
+			.IsEnabled(bCanSwap)
+			.ToolTipText(ToggleToolTip)
+			.OnClicked_Lambda([this]()
+			{
+				ToggleChildSafe();
+				return FReply::Handled();
+			})
+			[
+				SNew(SImage)
+				.Image(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Icon_Baby))
+				.DesiredSizeOverride(FVector2D(16, 16))
+				.ColorAndOpacity(IconColor)
+			]
+		];
+}
+
+void SBangoYapLineRow::ToggleChildSafe()
+{
+	if (!Data.ReplaceStatement)
+	{
+		return;
+	}
+	FString NewStatement;
+	FString Error;
+	if (!BangoYapLineRowPrivate::MakeChildSafeSwap(Data, NewStatement, Error))
+	{
+		ReportError(Error);
+		return;
+	}
+	// Kept alive while the node is drawn again.
+	const TSharedRef<SWidget> Self = AsShared();
+	if (!Data.ReplaceStatement(NewStatement, Error) && !Error.IsEmpty())
+	{
+		ReportError(Error);
+	}
 }
 
 TSharedRef<SWidget> SBangoYapLineRow::MakeMoodMenu()
