@@ -681,20 +681,6 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 
 	// The entry's buttons, shown while the pointer's over its condition row.
 	TSharedRef<SHorizontalBox> Tools = SNew(SHorizontalBox);
-	// Adding a line (or option) at the end of an entry drawn in its row: the only way into an empty one.
-	if (bInRow)
-	{
-		if (TFunction<void()> Append = SBangoYapEntryStatements::MakeAppendAction(Context, Entry))
-		{
-			const bool bPromptEntry = Context.CommandName == TEXT("Prompt");
-			Tools->AddSlot().AutoWidth().Padding(Tools->NumSlots() > 1 ? SBangoYapEntryStatements::RowButtonSpacing : 0.0f, 0, 0, 0)
-			[
-				SBangoYapEntryStatements::MakeRowControl(TEXT("Icons.Plus"),
-					bPromptEntry ? LOCTEXT("Entry_AddOption", "Add an option at the end of the entry") : LOCTEXT("Entry_AddLine", "Add a line at the end of the entry"),
-					Append, true, SBangoYapEntryStatements::RowButtonSize)
-			];
-		}
-	}
 	if (Context.SetEntryDisabled)
 	{
 		TFunction<void(int32, bool)> SetEntryDisabled = Context.SetEntryDisabled;
@@ -810,14 +796,17 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 	const int32 StatementCount = Context.EntryStatements.IsValidIndex(Entry) ? Context.EntryStatements[Entry].Num() : 0;
 
 	TSharedRef<SWidget> Content = Header;
-	if (bInRow && StatementCount == 0)
+	if (bInRow)
 	{
-		// An empty entry: where its first line would go, under its condition row, a drop gap while a line is dragged.
+		// Under its condition row, always, a gap row: the place before its first line (where its first line goes, in an
+		// empty one), its drop gap drawn while a line is dragged, and its own insert here. Then its lines or options,
+		// indented (each with its gap row below it); their pins (an option's) on the node's right edge.
 		FBangoYapDropPlace FirstLine;
 		FirstLine.Kind = (uint8)FBangoYapRowDragOp::EKind::Statement;
 		FirstLine.Entry = Entry;
 		FirstLine.Index = 0;
-		Content = SNew(SVerticalBox)
+		const TSharedRef<TWeakPtr<SWidget>> EntryContent = MakeShared<TWeakPtr<SWidget>>();
+		const TSharedRef<SVerticalBox> Box = SNew(SVerticalBox)
 			+ SVerticalBox::Slot()
 			.AutoHeight()
 			[
@@ -825,23 +814,24 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 			]
 			+ SVerticalBox::Slot()
 			.AutoHeight()
-			.Padding(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 2.0f, Bango::NodePins::EdgeInset, 2.0f)
+			.Padding(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 2.0f, StatementCount == 0 ? Bango::NodePins::EdgeInset : 0.0f, StatementCount == 0 ? 2.0f : 0.0f)
 			[
-				SBangoYapDragRow::MakePlaceGap(Header, FirstLine, FBangoYapRowDragOp::EKind::Statement, Context.CommandName)
+				SNew(SOverlay)
+				+ SOverlay::Slot()
+				[
+					SBangoYapDragRow::MakePlaceGap(Header, FirstLine, FBangoYapRowDragOp::EKind::Statement, Context.CommandName)
+				]
+				+ SOverlay::Slot()
+				[
+					SBangoYapEntryStatements::MakeInsertHereRow([EntryContent]() { return EntryContent->Pin(); }, Context.CommandName == TEXT("Prompt"),
+						SBangoYapEntryStatements::MakeInsertAction(Context, Entry, 0))
+				]
 			];
-	}
-	else if (bInRow)
-	{
-		// Its lines or options under it, indented; their pins (an option's) on the node's right edge.
-		Content = SNew(SVerticalBox)
-			+ SVerticalBox::Slot()
+		if (StatementCount > 0)
+		{
+			Box->AddSlot()
 			.AutoHeight()
-			[
-				Header
-			]
-			+ SVerticalBox::Slot()
-			.AutoHeight()
-			.Padding(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 2.0f, 0.0f, 4.0f)
+			.Padding(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 0.0f, 0.0f, 4.0f)
 			[
 				SNew(SBox)
 				.RenderOpacity(bEntryDisabled ? 0.4f : 1.0f)
@@ -849,6 +839,9 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 					SNew(SBangoYapEntryStatements, Context, Entry)
 				]
 			];
+		}
+		*EntryContent = Box;
+		Content = Box;
 	}
 
 	return SNew(SBangoYapDragRow)
@@ -864,7 +857,8 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		{
 			return MoveEntryToNode && MoveEntryToNode(Entry, ToNode, ToEntry, OutError);
 		})
-		.bLastInList(Entry == Count - 1)
+		// The first entry has a gap row above it too (the place before it); every entry has one below.
+		.bGapAbove(Entry == 0)
 		.ShowsDropPlace([Entry, bInRow, bDefault, LastMovable, StatementCount](const FBangoYapRowDragOp& Op, bool bAbove)
 		{
 			// A line or option: the places shown are its lines' own (an empty entry's is under its condition row).

@@ -67,8 +67,8 @@ void SBangoYapEntryStatements::Construct(const FArguments& InArgs, const FBangoN
 		StatementTargets.Add(GetTargetText(Statement));
 	}
 
-	// The statements. Adding one is done with their controls (insert above / below), or, at the end of the entry
-	// (and in an empty one), with its condition row's + (MakeAppendAction).
+	// The statements. Adding one is done with the + in the gap row below each (or in the one under the entry's
+	// condition row, for the first place: SBangoYapEntryRow, with MakeInsertAction).
 	TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
 	for (int32 Index = 0; Index < Statements.Num(); ++Index)
 	{
@@ -261,12 +261,10 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 		.Kind(FBangoYapRowDragOp::EKind::Statement)
 		.Entry(Entry)
 		.Index(Index)
-		.bLastInList(Index == StatementCounts[Entry] - 1)
-		// Its gap rows: one above it (an insert here, before it), and, on the last, one below (after it).
-		.GapAbove(MakeInsertHere(Index))
+		// Its gap row below it, with an insert here (after it); the one above the first is under the condition row.
+		.GapBelow(MakeInsertHere(Index + 1))
 		// Dropped on the trash beside it while it's dragged: removed (an option with its block).
 		.OnTrash([WeakThis, Index]() { if (TSharedPtr<SBangoYapEntryStatements> This = WeakThis.Pin()) { This->Remove(Index); } })
-		.GapBelow(Index == StatementCounts[Entry] - 1 ? TSharedPtr<SWidget>(MakeInsertHere(Index + 1)) : TSharedPtr<SWidget>())
 		.NodeCommand(bPrompt ? TEXT("Prompt") : TEXT("Speech"))
 		.bCanLeaveNode((bool)MoveToOtherNode)
 		.MoveToNode([MoveToOtherNode, ThisEntry, Index](UEdGraphNode* ToNode, int32 ToEntry, int32 ToIndex, FString& OutError)
@@ -314,14 +312,18 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 
 TSharedRef<SWidget> SBangoYapEntryStatements::MakeInsertHere(int32 At)
 {
-	// A gap row (RowGapSpace tall, kept by the drag row): its + outside the node at the left, under the statements'
-	// grab handles, InsertButtonHeight tall and centred on the gap (negative padding: it asks for no room, and a graph
-	// node doesn't clip). Shown while the pointer's over the entry's statements (or it), or the node is selected; not
-	// while a row's dragged (the drop gaps show then), nor while a game plays in the editor.
-	constexpr float ButtonSize = RowButtonSize;
-	const float Overhang = (InsertButtonHeight - SBangoYapDragRow::RowGapSpace) * 0.5f;
 	const TWeakPtr<SBangoYapEntryStatements> WeakThis = SharedThis(this);
 	const TCHAR* InsertCommand = bPrompt ? TEXT("AddPrompt") : TEXT("Say");
+	return MakeInsertHereRow([WeakThis]() { return StaticCastSharedPtr<SWidget>(WeakThis.Pin()); }, bPrompt,
+		[WeakThis, InsertCommand, At]() { if (TSharedPtr<SBangoYapEntryStatements> This = WeakThis.Pin()) { This->Insert(InsertCommand, At); } });
+}
+
+TSharedRef<SWidget> SBangoYapEntryStatements::MakeInsertHereRow(TFunction<TSharedPtr<SWidget>()> GetHoverOwner, bool bInPrompt, TFunction<void()> OnInsert)
+{
+	// Its + InsertButtonHeight tall and centred on the gap (negative padding: it asks for no room, and a graph node
+	// doesn't clip), in the grab handles' column.
+	constexpr float ButtonSize = RowButtonSize;
+	const float Overhang = (InsertButtonHeight - SBangoYapDragRow::RowGapSpace) * 0.5f;
 	return SNew(SBox)
 		.HeightOverride(SBangoYapDragRow::RowGapSpace)
 		[
@@ -334,16 +336,16 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeInsertHere(int32 At)
 				SNew(SBox)
 				.WidthOverride(ButtonSize)
 				.HeightOverride(InsertButtonHeight)
-				.Visibility_Lambda([WeakThis]()
+				.Visibility_Lambda([GetHoverOwner]()
 				{
-					const TSharedPtr<SBangoYapEntryStatements> This = WeakThis.Pin();
+					const TSharedPtr<SWidget> Owner = GetHoverOwner ? GetHoverOwner() : nullptr;
 					const bool bPlaying = GEditor && GEditor->PlayWorld;
-					const bool bShown = This.IsValid() && (This->IsHovered() || BangoYapGraphNodeAccess::IsOwningNodeSelected(This));
+					const bool bShown = Owner.IsValid() && (Owner->IsHovered() || BangoYapGraphNodeAccess::IsOwningNodeSelected(Owner));
 					return bShown && !bPlaying && !FSlateApplication::Get().IsDragDropping() ? EVisibility::Visible : EVisibility::Hidden;
 				})
 				[
-					MakeRowControl(TEXT("Icons.Plus"), bPrompt ? LOCTEXT("Statement_InsertHereOption", "Insert an option here") : LOCTEXT("Statement_InsertHere", "Insert a line here"),
-						[WeakThis, InsertCommand, At]() { if (TSharedPtr<SBangoYapEntryStatements> This = WeakThis.Pin()) { This->Insert(InsertCommand, At); } }, true,
+					MakeRowControl(TEXT("Icons.Plus"), bInPrompt ? LOCTEXT("Statement_InsertHereOption", "Insert an option here") : LOCTEXT("Statement_InsertHere", "Insert a line here"),
+						[OnInsert]() { if (OnInsert) { OnInsert(); } }, (bool)OnInsert,
 						InsertButtonHeight, FMargin(0))
 				]
 			]
@@ -420,7 +422,7 @@ FString SBangoYapEntryStatements::MakeStatementText(const TCHAR* Command, const 
 	return FString::Printf(TEXT("%s Say(%s)"), *Speaker, *Text);
 }
 
-TFunction<void()> SBangoYapEntryStatements::MakeAppendAction(const FBangoNodeDecoratorContext& Context, int32 InEntry)
+TFunction<void()> SBangoYapEntryStatements::MakeInsertAction(const FBangoNodeDecoratorContext& Context, int32 InEntry, int32 At)
 {
 	if (!Context.InsertEntryStatement)
 	{
@@ -429,12 +431,13 @@ TFunction<void()> SBangoYapEntryStatements::MakeAppendAction(const FBangoNodeDec
 	// Everything taken now: the context is gone by the time it's clicked.
 	const TCHAR* Command = Context.CommandName == TEXT("Prompt") ? TEXT("AddPrompt") : TEXT("Say");
 	const int32 Count = Context.EntryStatements.IsValidIndex(InEntry) ? Context.EntryStatements[InEntry].Num() : 0;
+	const int32 Before = At == INDEX_NONE ? Count : FMath::Clamp(At, 0, Count);
 	const FString Target = FindNewTarget(Context, InEntry);
 	TFunction<bool(int32, int32, const FString&, FString&)> Insert = Context.InsertEntryStatement;
-	return [Insert, InEntry, Count, Target, Command]()
+	return [Insert, InEntry, Before, Target, Command]()
 	{
 		FString Error;
-		Report(Insert(InEntry, Count, MakeStatementText(Command, Target), Error), Error);
+		Report(Insert(InEntry, Before, MakeStatementText(Command, Target), Error), Error);
 	};
 }
 

@@ -112,7 +112,7 @@ public:
 		, _Entry(0)
 		, _Index(0)
 		, _StatementCount(0)
-		, _bLastInList(false)
+		, _bGapAbove(false)
 		, _bCanLeaveNode(false)
 	{}
 		SLATE_DEFAULT_SLOT(FArguments, Content)
@@ -127,8 +127,11 @@ public:
 		SLATE_ARGUMENT(FCanDrop, CanDrop)
 		SLATE_ARGUMENT(FOnDrop, OnDrop)
 		SLATE_ARGUMENT(FMakeVisual, MakeDragVisual)
-		/** The last row of its list: it shows the place below it too. */
-		SLATE_ARGUMENT(bool, bLastInList)
+		/**
+		 * It has a gap row above it too (the first of a list whose top has no gap row of its own: the first entry).
+		 * Every row has one below it: the place after it (and before the next).
+		 */
+		SLATE_ARGUMENT(bool, bGapAbove)
 		/** Which places it shows gaps for (default: wherever CanDrop takes it). */
 		SLATE_ARGUMENT(FCanDrop, ShowsDropPlace)
 		/** The command of the node it's in (Speech, Prompt): a drag from another node of the same command may come here, if it can leave its node. */
@@ -137,9 +140,7 @@ public:
 		SLATE_ARGUMENT(bool, bCanLeaveNode)
 		/** Moves this row into another node (unbound: it can't leave its node). */
 		SLATE_ARGUMENT(FMoveToNode, MoveToNode)
-		/** Drawn in the gap row above it (RowGapSpace tall, over its drop gap): a statement's insert here. */
-		SLATE_ARGUMENT(TSharedPtr<SWidget>, GapAbove)
-		/** Drawn in the gap row below it (the last of a list only). */
+		/** Drawn in the gap row below it (RowGapSpace tall, over its drop gap): a statement's insert here. */
 		SLATE_ARGUMENT(TSharedPtr<SWidget>, GapBelow)
 		/** Removes this row: while it's dragged, a trash shows at its left, and dropping it there calls this (unbound: no trash). */
 		SLATE_ARGUMENT(TFunction<void()>, OnTrash)
@@ -165,6 +166,9 @@ public:
 	 * pointer over it.
 	 */
 	static TSharedRef<SWidget> MakePlaceGap(const TWeakPtr<SWidget>& Owner, const FBangoYapDropPlace& Place, FBangoYapRowDragOp::EKind ForKind, const FString& NodeCommand);
+
+	/** Whether Place is where Op's row is already (dropping there changes nothing): its gap isn't shown. */
+	static bool IsSourcePlace(const FBangoYapRowDragOp& Op, const FBangoYapDropPlace& Place);
 
 	/** Whether Op can come to a row of NodeCommand's node Node: from that node, or from another of its command if it can leave its own. */
 	static bool CanComeTo(const FBangoYapRowDragOp& Op, const TSharedPtr<SGraphNode>& Node, const FString& NodeCommand);
@@ -225,7 +229,7 @@ private:
 	FCanDrop CanDrop;
 	FOnDrop OnDropped;
 	FMakeVisual MakeDragVisual;
-	bool bLastInList = false;
+	bool bGapAbove = false;
 	FCanDrop ShowsDropPlace;
 	FString NodeCommand;
 	bool bCanLeaveNode = false;
