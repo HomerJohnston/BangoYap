@@ -141,6 +141,8 @@ public:
 		SLATE_ARGUMENT(TSharedPtr<SWidget>, GapAbove)
 		/** Drawn in the gap row below it (the last of a list only). */
 		SLATE_ARGUMENT(TSharedPtr<SWidget>, GapBelow)
+		/** Removes this row: while it's dragged, a trash shows at its left, and dropping it there calls this (unbound: no trash). */
+		SLATE_ARGUMENT(TFunction<void()>, OnTrash)
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs);
@@ -170,14 +172,18 @@ public:
 	/** No place is picked any more (the drag ended). */
 	static void ClearDropPlace() { PickedPlace = FBangoYapDropPlace(); }
 
+	/** The trash shown beside a dragged row: its size, and the room between it and the row's left. */
+	static constexpr float TrashSize = 32.0f;
+	static constexpr float TrashGap = 40.0f;
+
 	/** A grab handle's width (Icons.DragHandle, 16 px). */
 	static constexpr float GripWidth = 14.0f;
 
 	/**
 	 * A grab handle for a row, to go in its controls outside the node: shown while the node Owner is in is selected
 	 * (it keeps its room otherwise). It takes no clicks itself, so pressing it starts the row's drag; the pointer is a
-	 * grabbing hand over it. bFullHeight: a dark bar as tall as its slot (put it in a slot that fills the height), the
-	 * grip in its middle; otherwise just the grip.
+	 * grabbing hand over it. bFullHeight: a dark bar as tall and wide as its slot (put it in a slot that fills the
+	 * height, in a box the controls' button size wide), the grip in its middle; otherwise just the grip.
 	 */
 	static TSharedRef<SWidget> MakeGrip(const TWeakPtr<SWidget>& Owner, const FText& ToolTipText, bool bFullHeight = false);
 
@@ -224,6 +230,7 @@ private:
 	FString NodeCommand;
 	bool bCanLeaveNode = false;
 	FMoveToNode MoveToNode;
+	TFunction<void()> OnTrash;
 
 	/** While it's dragged. */
 	bool bDragging = false;

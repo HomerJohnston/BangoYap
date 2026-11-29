@@ -119,23 +119,16 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 	}
 
 	// The controls, as Yap's fragment controls, hanging outside the node at its left while the pointer's over the
-	// statement (or them), or the node is selected: delete | disable, in the middle of the row's height; right of
+	// statement (or them), or the node is selected: disable, in the middle of the row's height (removing is by
+	// dragging it onto the trash that shows beside it while it's dragged); right of
 	// them, the grab handle, as tall as the row (moving is by dragging). Inserting is with the + in the gap rows
 	// between statements (MakeInsertHere).
-	constexpr float IconSize = 16.0f;
-	constexpr float ButtonSize = IconSize;
-	constexpr float ButtonGap = 2.0f;
+	constexpr float IconSize = RowButtonSize;
+	constexpr float ButtonSize = RowButtonSize;
 	const TWeakPtr<SBangoYapEntryStatements> WeakThis = SharedThis(this);
 	const TSharedRef<SWidget> Tools = SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot()
 		.AutoWidth()
-		[
-			MakeRowControl(TEXT("Icons.Delete"), bPrompt ? LOCTEXT("Statement_RemoveOption", "Remove the option (and its block)") : LOCTEXT("Statement_RemoveLine", "Remove the line"),
-				[WeakThis, Index]() { if (TSharedPtr<SBangoYapEntryStatements> This = WeakThis.Pin()) { This->Remove(Index); } }, true, IconSize)
-		]
-		+ SHorizontalBox::Slot()
-		.AutoWidth()
-		.Padding(ButtonGap, 0, 0, 0)
 		[
 			MakeRowControl(bStatementDisabled ? TEXT("Icons.Hidden") : TEXT("Icons.Visible"),
 				bStatementDisabled ? LOCTEXT("Statement_Enable", "Enable") : LOCTEXT("Statement_Disable", "Disable (it's skipped)"),
@@ -143,9 +136,9 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 		];
 	// From the controls to the statement: the gap outside the node, then the statement's indent inside it. Covered by
 	// the controls' holder, so the pointer can cross it without the controls going.
-	const float ControlsWidth = ButtonSize * 2.0f + ButtonGap;
+	const float ControlsWidth = ButtonSize;
 	// The column right of them (ButtonSize wide, the grab handle in its middle; the gap rows' + under it).
-	constexpr float GripGap = 2.0f;
+	constexpr float GripGap = RowButtonSpacing;
 	const float ControlsReach = ButtonSize + GripGap + ControlsWidth + ControlsGap + StatementIndent;
 	TSharedPtr<SOverlay> RowOverlay;
 
@@ -250,7 +243,6 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 			[
 				SNew(SBox)
 				.WidthOverride(ButtonSize)
-				.HAlign(HAlign_Center)
 				.Padding(0, 8, 0, 8)
 				[
 					SBangoYapDragRow::MakeGrip(WeakRow, bPrompt ? LOCTEXT("Grip_Option", "Drag to move the option") : LOCTEXT("Grip_Line", "Drag to move the line"), /*bFullHeight*/ true)
@@ -272,6 +264,8 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 		.bLastInList(Index == StatementCounts[Entry] - 1)
 		// Its gap rows: one above it (an insert here, before it), and, on the last, one below (after it).
 		.GapAbove(MakeInsertHere(Index))
+		// Dropped on the trash beside it while it's dragged: removed (an option with its block).
+		.OnTrash([WeakThis, Index]() { if (TSharedPtr<SBangoYapEntryStatements> This = WeakThis.Pin()) { This->Remove(Index); } })
 		.GapBelow(Index == StatementCounts[Entry] - 1 ? TSharedPtr<SWidget>(MakeInsertHere(Index + 1)) : TSharedPtr<SWidget>())
 		.NodeCommand(bPrompt ? TEXT("Prompt") : TEXT("Speech"))
 		.bCanLeaveNode((bool)MoveToOtherNode)
@@ -324,7 +318,7 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeInsertHere(int32 At)
 	// grab handles, InsertButtonHeight tall and centred on the gap (negative padding: it asks for no room, and a graph
 	// node doesn't clip). Shown while the pointer's over the entry's statements (or it), or the node is selected; not
 	// while a row's dragged (the drop gaps show then), nor while a game plays in the editor.
-	constexpr float ButtonSize = 16.0f;
+	constexpr float ButtonSize = RowButtonSize;
 	const float Overhang = (InsertButtonHeight - SBangoYapDragRow::RowGapSpace) * 0.5f;
 	const TWeakPtr<SBangoYapEntryStatements> WeakThis = SharedThis(this);
 	const TCHAR* InsertCommand = bPrompt ? TEXT("AddPrompt") : TEXT("Say");

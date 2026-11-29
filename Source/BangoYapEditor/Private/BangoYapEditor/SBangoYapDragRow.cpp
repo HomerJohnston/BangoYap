@@ -8,6 +8,7 @@
 #include "SGraphPanel.h"
 #include "Widgets/Layout/SDPIScaler.h"
 #include "Widgets/SBoxPanel.h"
+#include "Widgets/SNullWidget.h"
 #include "Widgets/SOverlay.h"
 #include "Styling/AppStyle.h"
 #include "Styling/CoreStyle.h"
@@ -22,6 +23,98 @@ namespace BangoYapDragRowPrivate
 {
 	/** The row whose half the pointer's over picked PickedPlace (so leaving it unpicks it). */
 	static TWeakPtr<SBangoYapDragRow> Picker;
+
+	/**
+	 * The trash beside a dragged row: dropping that row on it removes it (OnTrash). It takes only its own row's drag;
+	 * over it, no place is picked (no gap lights), and it goes red.
+	 */
+	class SBangoYapTrashTarget : public SCompoundWidget
+	{
+	public:
+		SLATE_BEGIN_ARGS(SBangoYapTrashTarget) {}
+			SLATE_ARGUMENT(TWeakPtr<SBangoYapDragRow>, Row)
+			SLATE_ARGUMENT(TFunction<void()>, OnTrash)
+		SLATE_END_ARGS()
+
+		void Construct(const FArguments& InArgs)
+		{
+			Row = InArgs._Row;
+			OnTrash = InArgs._OnTrash;
+			ChildSlot
+			[
+				SNew(SBox)
+				.WidthOverride(SBangoYapDragRow::TrashSize)
+				.HeightOverride(SBangoYapDragRow::TrashSize)
+				.ToolTipText(NSLOCTEXT("BangoYapDragRow", "Trash", "Drop here to remove it"))
+				[
+					SNew(SBorder)
+					.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
+					.BorderBackgroundColor_Lambda([this]() { return FSlateColor(bOver ? BangoYapColor::Red : BangoYapColor::DarkGray); })
+					.HAlign(HAlign_Center)
+					.VAlign(VAlign_Center)
+					.Padding(0)
+					[
+						SNew(SImage)
+						.Image(FAppStyle::GetBrush("Icons.Delete"))
+						.DesiredSizeOverride(FVector2D(20, 20))
+						.ColorAndOpacity_Lambda([this]() { return FSlateColor(bOver ? FLinearColor::White : BangoYapColor::LightGray); })
+					]
+				]
+			];
+		}
+
+		virtual void OnDragEnter(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent) override
+		{
+			bOver = IsOwnRows(DragDropEvent);
+		}
+
+		virtual void OnDragLeave(const FDragDropEvent& DragDropEvent) override
+		{
+			bOver = false;
+		}
+
+		virtual FReply OnDragOver(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent) override
+		{
+			if (!IsOwnRows(DragDropEvent))
+			{
+				return FReply::Unhandled();
+			}
+			bOver = true;
+			SBangoYapDragRow::ClearDropPlace();
+			Picker.Reset();
+			return FReply::Handled();
+		}
+
+		virtual FReply OnDrop(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent) override
+		{
+			bOver = false;
+			if (!IsOwnRows(DragDropEvent))
+			{
+				return FReply::Unhandled();
+			}
+			SBangoYapDragRow::ClearDropPlace();
+			Picker.Reset();
+			// Kept alive while the node is drawn again (the row, and this, go).
+			const TSharedRef<SWidget> Self = AsShared();
+			if (OnTrash)
+			{
+				OnTrash();
+			}
+			return FReply::Handled();
+		}
+
+	private:
+		/** Whether the event's drag is of this trash's row. */
+		bool IsOwnRows(const FDragDropEvent& DragDropEvent) const
+		{
+			const TSharedPtr<FBangoYapRowDragOp> Op = DragDropEvent.GetOperationAs<FBangoYapRowDragOp>();
+			return Op.IsValid() && Row.IsValid() && Op->Source.Pin() == Row.Pin();
+		}
+
+		TWeakPtr<SBangoYapDragRow> Row;
+		TFunction<void()> OnTrash;
+		bool bOver = false;
+	};
 }
 
 FBangoYapDropPlace FBangoYapRowDragOp::GetSourcePlace() const
@@ -117,8 +210,9 @@ TSharedRef<SWidget> SBangoYapDragRow::MakeGrip(const TWeakPtr<SWidget>& Owner, c
 			];
 	}
 
+	// A full-height bar is as wide as its slot (the controls' button size); just the grip is GripWidth.
 	return SNew(SBox)
-		.WidthOverride(GripWidth)
+		.WidthOverride(bFullHeight ? FOptionalSize() : FOptionalSize(GripWidth))
 		.HAlign(bFullHeight ? HAlign_Fill : HAlign_Center)
 		.VAlign(bFullHeight ? VAlign_Fill : VAlign_Center)
 		.Cursor(EMouseCursor::GrabHand)
@@ -149,6 +243,7 @@ void SBangoYapDragRow::Construct(const FArguments& InArgs)
 	NodeCommand = InArgs._NodeCommand;
 	bCanLeaveNode = InArgs._bCanLeaveNode;
 	MoveToNode = InArgs._MoveToNode;
+	OnTrash = InArgs._OnTrash;
 
 	const auto PlaceAbove = [this]() { const TSharedPtr<FBangoYapRowDragOp> Op = GetActiveDrag(); return Op.IsValid() ? GetPlace(*Op, true) : FBangoYapDropPlace(); };
 	const auto PlaceBelow = [this]() { const TSharedPtr<FBangoYapRowDragOp> Op = GetActiveDrag(); return Op.IsValid() ? GetPlace(*Op, false) : FBangoYapDropPlace(); };
@@ -177,6 +272,22 @@ void SBangoYapDragRow::Construct(const FArguments& InArgs)
 		+ SOverlay::Slot()
 		[
 			MakeDropGapFill([this]() { return bDragging; }, SourcePlace)
+		]
+		// While it's dragged, the trash, outside the node at its left (TrashGap from the row): dropping it there removes it.
+		+ SOverlay::Slot()
+		.HAlign(HAlign_Left)
+		.VAlign(VAlign_Center)
+		.Padding(-(TrashGap + TrashSize), 0, 0, 0)
+		[
+			OnTrash
+				? StaticCastSharedRef<SWidget>(SNew(SBox)
+					.Visibility_Lambda([this]() { return bDragging ? EVisibility::Visible : EVisibility::Collapsed; })
+					[
+						SNew(BangoYapDragRowPrivate::SBangoYapTrashTarget)
+						.Row(SharedThis(this))
+						.OnTrash(OnTrash)
+					])
+				: SNullWidget::NullWidget
 		]
 	];
 	if (bLastInList)

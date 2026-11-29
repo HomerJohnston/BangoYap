@@ -11,8 +11,8 @@ struct FBangoNodeDecoratorContext;
  * The lines or options of one entry of a Speech or Prompt, drawn in the entry's row (Bango v0.143,
  * IBangoNodeDecorator::DrawsEntryStatements) rather than as nodes wired from its pin: each statement is an
  * SBangoYapLineRow, as its own node would be (it edits the line in place), with, on hover (or while the node is selected),
- * buttons hanging outside the node at its left (as Yap's fragment controls),: delete | disable, then the grab
- * handle, as tall as the row (moving is by dragging). Between statements (and above the first, below the last) are gap
+ * buttons hanging outside the node at its left (as Yap's fragment controls): disable, then the grab
+ * handle, as tall as the row (moving is by dragging; dropping it on the trash that shows at its left while it's dragged removes it). Between statements (and above the first, below the last) are gap
  * rows, each with its own + (insert here) under the grab handles; an AddPrompt's output pin (to its
  * block) is at its right end, on the node's edge (Bango v0.144, MakePinWidget). A line (Say) or an option (AddPrompt) is added with a gap row's +, or at the end with the + in the entry's condition row; a line's child-safe toggle (in its row) makes it a SayM.
  *
@@ -32,6 +32,10 @@ public:
 	static constexpr float StatementIndent = 12.0f;
 	/** The gap between the controls hanging outside the node and the node's edge. */
 	static constexpr float ControlsGap = 6.0f;
+	/** The size of every hover control outside the node (a line's, an entry's: buttons and grab handle alike): its icon fills it. */
+	static constexpr float RowButtonSize = 16.0f;
+	/** The room between hover controls. */
+	static constexpr float RowButtonSpacing = 2.0f;
 
 	/**
 	 * One of the buttons that hang outside a row, left of the node (as Yap's fragment controls): Yap's dark button,

@@ -687,31 +687,22 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		if (TFunction<void()> Append = SBangoYapEntryStatements::MakeAppendAction(Context, Entry))
 		{
 			const bool bPromptEntry = Context.CommandName == TEXT("Prompt");
-			Tools->AddSlot().AutoWidth().Padding(Tools->NumSlots() > 1 ? 2.0f : 0.0f, 0, 0, 0)
+			Tools->AddSlot().AutoWidth().Padding(Tools->NumSlots() > 1 ? SBangoYapEntryStatements::RowButtonSpacing : 0.0f, 0, 0, 0)
 			[
 				SBangoYapEntryStatements::MakeRowControl(TEXT("Icons.Plus"),
 					bPromptEntry ? LOCTEXT("Entry_AddOption", "Add an option at the end of the entry") : LOCTEXT("Entry_AddLine", "Add a line at the end of the entry"),
-					Append, true, 12.0f)
+					Append, true, SBangoYapEntryStatements::RowButtonSize)
 			];
 		}
 	}
 	if (Context.SetEntryDisabled)
 	{
 		TFunction<void(int32, bool)> SetEntryDisabled = Context.SetEntryDisabled;
-		Tools->AddSlot().AutoWidth().Padding(Tools->NumSlots() > 1 ? 2.0f : 0.0f, 0, 0, 0)
+		Tools->AddSlot().AutoWidth().Padding(Tools->NumSlots() > 1 ? SBangoYapEntryStatements::RowButtonSpacing : 0.0f, 0, 0, 0)
 		[
 			SBangoYapEntryStatements::MakeRowControl(bEntryDisabled ? TEXT("Icons.Hidden") : TEXT("Icons.Visible"),
 				bEntryDisabled ? LOCTEXT("Entry_Enable", "Enable the entry") : LOCTEXT("Entry_Disable", "Disable the entry (it's left out)"),
-				[SetEntryDisabled, Entry, bEntryDisabled]() { SetEntryDisabled(Entry, !bEntryDisabled); }, true, 12.0f)
-		];
-	}
-	if (Context.RemoveEntry)
-	{
-		TFunction<void(int32)> RemoveEntry = Context.RemoveEntry;
-		Tools->AddSlot().AutoWidth().Padding(Tools->NumSlots() > 1 ? 2.0f : 0.0f, 0, 0, 0)
-		[
-			SBangoYapEntryStatements::MakeRowControl(TEXT("Icons.Delete"), bInRow ? LOCTEXT("Entry_RemoveInRow", "Remove the entry, with its lines or options") : LOCTEXT("Entry_Remove", "Remove the entry (its wire goes; the nodes on it stay)"),
-				[RemoveEntry, Entry]() { RemoveEntry(Entry); }, true, 12.0f)
+				[SetEntryDisabled, Entry, bEntryDisabled]() { SetEntryDisabled(Entry, !bEntryDisabled); }, true, SBangoYapEntryStatements::RowButtonSize)
 		];
 	}
 
@@ -741,21 +732,25 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 			]
 		];
 	const TWeakPtr<SOverlay> WeakRow = ConditionRow;
-	// The rows area starts half a pin outside the node's body, so the controls go left of that, with the gap.
-	const float ControlsGap = FMath::Max(0.0f, SBangoYapEntryStatements::ControlsGap - Bango::NodePins::EdgeInset);
+	// The controls end where a line's do: their right edge (the grab handle's) ControlsGap left of the node's
+	// border, which is EdgeInset in from the rows area's left (where this row starts). Their size is a line's (each
+	// control, and the grab handle, RowButtonSize wide, RowButtonSpacing between them), so where they go doesn't hang
+	// on a guess.
+	const float ControlsGap = SBangoYapEntryStatements::ControlsGap - Bango::NodePins::EdgeInset;
+	constexpr float ControlSize = SBangoYapEntryStatements::RowButtonSize;
+	constexpr float ControlSpacing = SBangoYapEntryStatements::RowButtonSpacing;
+	const int32 ControlCount = Tools->NumSlots();
+	const float ToolsWidth = ControlCount * ControlSize + FMath::Max(0, ControlCount - 1) * ControlSpacing;
 	{
-		// Each control: a 12 px icon in 3 px of padding, with 2 px between them.
-		const int32 ControlCount = Tools->NumSlots();
-		// And a grab handle right of them, while the node is selected (not for the default, which stays last).
-		constexpr float GripGap = 2.0f;
-		const float GripRoom = bDefault ? 0.0f : SBangoYapDragRow::GripWidth + GripGap;
-		const float ControlsWidth = GripRoom + ControlCount * 18.0f + FMath::Max(0, ControlCount - 1) * 2.0f;
-		// The controls 2 px nearer the node than the gap alone puts them, in a holder 4 px wider than them each side
-		// (reaching 4 px into the row), so the pointer stays over the row or the holder all the way across. Not taller
-		// than them: the condition row is about as tall as they are, and a taller holder would squash them.
-		constexpr float Nudge = 2.0f;
+		// And a grab handle right of them (not for the default, which stays last).
+		constexpr float GripGap = ControlSpacing;
+		const float GripRoom = bDefault ? 0.0f : ControlSize + GripGap;
+		const float ControlsWidth = ToolsWidth + GripRoom;
+		// In a holder HoverMargin wider than them each side, and on to this row on the right, so the pointer stays over
+		// the row or the holder all the way across. Not taller than them: the condition row is about as tall as they
+		// are, and a taller holder would squash them.
 		constexpr float HoverMargin = 6.0f;
-		const float ControlsLeft = ControlsWidth + ControlsGap - Nudge;
+		const float ControlsLeft = ControlsWidth + ControlsGap;
 		const float Reach = ControlsLeft + HoverMargin;
 		ConditionRow->AddSlot()
 		.HAlign(HAlign_Left)
@@ -780,7 +775,11 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 				+ SHorizontalBox::Slot()
 				.AutoWidth()
 				[
-					Tools
+					SNew(SBox)
+					.WidthOverride(ToolsWidth)
+					[
+						Tools
+					]
 				]
 				// The grab handle drawn as a line's: a dark bar as tall as the controls, the grip in its middle.
 				+ SHorizontalBox::Slot()
@@ -788,7 +787,11 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 				.VAlign(VAlign_Fill)
 				.Padding(bDefault ? 0.0f : GripGap, 0, 0, 0)
 				[
-					bDefault ? SNullWidget::NullWidget : SBangoYapDragRow::MakeGrip(WeakRow, LOCTEXT("Grip_Entry", "Drag to move the entry"), /*bFullHeight*/ true)
+					bDefault ? SNullWidget::NullWidget : StaticCastSharedRef<SWidget>(SNew(SBox)
+						.WidthOverride(ControlSize)
+						[
+							SBangoYapDragRow::MakeGrip(WeakRow, LOCTEXT("Grip_Entry", "Drag to move the entry"), /*bFullHeight*/ true)
+						])
 				]
 			]
 		];
@@ -855,6 +858,8 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		.StatementCount(StatementCount)
 		.NodeCommand(Context.CommandName)
 		.bCanLeaveNode(!bDefault && (bool)MoveEntryToNode)
+		// Dropped on the trash beside it while it's dragged: removed (with its lines or options; or its wire).
+		.OnTrash([RemoveEntry = Context.RemoveEntry, Entry]() { if (RemoveEntry) { RemoveEntry(Entry); } })
 		.MoveToNode([MoveEntryToNode, Entry](UEdGraphNode* ToNode, int32 ToEntry, int32 /*ToIndex*/, FString& OutError)
 		{
 			return MoveEntryToNode && MoveEntryToNode(Entry, ToNode, ToEntry, OutError);
