@@ -119,27 +119,19 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 	}
 
 	// The controls, as Yap's fragment controls, hanging outside the node at its left while the pointer's over the
-	// statement (or them), or the node is selected: disable, in the middle of the row's height (removing is by
-	// dragging it onto the trash that shows beside it while it's dragged); right of
-	// them, the grab handle, as tall as the row (moving is by dragging). Inserting is with the + in the gap rows
-	// between statements (MakeInsertHere).
+	// statement (or them), or the node is selected: the grab handle, as tall as the row (moving is by dragging it by
+	// its top or bottom third; removing, by dropping it on the trash that shows beside it while it's dragged), with
+	// the disable toggle on its middle. Inserting is with the + in the gap rows (MakeInsertHere).
 	constexpr float IconSize = RowButtonSize;
 	constexpr float ButtonSize = RowButtonSize;
 	const TWeakPtr<SBangoYapEntryStatements> WeakThis = SharedThis(this);
-	const TSharedRef<SWidget> Tools = SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot()
-		.AutoWidth()
-		[
-			MakeRowControl(bStatementDisabled ? TEXT("Icons.Hidden") : TEXT("Icons.Visible"),
-				bStatementDisabled ? LOCTEXT("Statement_Enable", "Enable") : LOCTEXT("Statement_Disable", "Disable (it's skipped)"),
-				[WeakThis, Index, bStatementDisabled]() { if (TSharedPtr<SBangoYapEntryStatements> This = WeakThis.Pin()) { This->SetDisabled(Index, !bStatementDisabled); } }, true, IconSize)
-		];
+	const TSharedRef<SWidget> DisableToggle = MakeRowControl(bStatementDisabled ? TEXT("Icons.Hidden") : TEXT("Icons.Visible"),
+		bStatementDisabled ? LOCTEXT("Statement_Enable", "Enable") : LOCTEXT("Statement_Disable", "Disable (it's skipped)"),
+		[WeakThis, Index, bStatementDisabled]() { if (TSharedPtr<SBangoYapEntryStatements> This = WeakThis.Pin()) { This->SetDisabled(Index, !bStatementDisabled); } }, true, IconSize);
 	// From the controls to the statement: the gap outside the node, then the statement's indent inside it. Covered by
-	// the controls' holder, so the pointer can cross it without the controls going.
-	const float ControlsWidth = ButtonSize;
-	// The column right of them (ButtonSize wide, the grab handle in its middle; the gap rows' + under it).
-	constexpr float GripGap = RowButtonSpacing;
-	const float ControlsReach = ButtonSize + GripGap + ControlsWidth + ControlsGap + StatementIndent;
+	// the controls' holder, so the pointer can cross it without the controls going. The column is ButtonSize wide
+	// (the gap rows' + under it).
+	const float ControlsReach = ButtonSize + ControlsGap + StatementIndent;
 	TSharedPtr<SOverlay> RowOverlay;
 
 	// The line (its child-safe toggle replaces its whole text with SetNodeText, BangoScripts request 11).
@@ -225,28 +217,12 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 			return bShown && !bPlaying ? EVisibility::Visible : EVisibility::Collapsed;
 		})
 		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.VAlign(VAlign_Center)
+			SNew(SBox)
+			.WidthOverride(ButtonSize)
+			.Padding(0, 8, 0, 8)
 			[
-				SNew(SBox)
-				.WidthOverride(ControlsWidth)
-				[
-					Tools
-				]
-			]
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.VAlign(VAlign_Fill)
-			.Padding(GripGap, 0, 0, 0)
-			[
-				SNew(SBox)
-				.WidthOverride(ButtonSize)
-				.Padding(0, 8, 0, 8)
-				[
-					SBangoYapDragRow::MakeGrip(WeakRow, bPrompt ? LOCTEXT("Grip_Option", "Drag to move the option") : LOCTEXT("Grip_Line", "Drag to move the line"), /*bFullHeight*/ true)
-				]
+				SBangoYapDragRow::MakeGrip(WeakRow, bPrompt ? LOCTEXT("Grip_Option", "Drag to move the option") : LOCTEXT("Grip_Line", "Drag to move the line"), /*bFullHeight*/ true,
+					DisableToggle, IconSize)
 			]
 		]
 	];

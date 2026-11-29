@@ -188,8 +188,12 @@ public:
 	 * (it keeps its room otherwise). It takes no clicks itself, so pressing it starts the row's drag; the pointer is a
 	 * grabbing hand over it. bFullHeight: a dark bar as tall and wide as its slot (put it in a slot that fills the
 	 * height, in a box the controls' button size wide), the grip in its middle; otherwise just the grip.
+	 * Middle (a full-height bar's only): a widget on the bar's middle (MiddleSize tall), a grip in each of the
+	 * thirds above and below it, which still start the drag. Middle is shown whenever the grab handle's holder is
+	 * (not only while the node is selected), and takes its own clicks.
 	 */
-	static TSharedRef<SWidget> MakeGrip(const TWeakPtr<SWidget>& Owner, const FText& ToolTipText, bool bFullHeight = false);
+	static TSharedRef<SWidget> MakeGrip(const TWeakPtr<SWidget>& Owner, const FText& ToolTipText, bool bFullHeight = false,
+		const TSharedPtr<SWidget>& Middle = nullptr, float MiddleSize = 16.0f);
 
 	virtual FReply OnMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
 	virtual FReply OnDragDetected(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;

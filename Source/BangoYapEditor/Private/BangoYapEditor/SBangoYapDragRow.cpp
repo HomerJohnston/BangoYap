@@ -189,21 +189,52 @@ TSharedPtr<SWidget> FBangoYapRowDragOp::GetDefaultDecorator() const
 		];
 }
 
-TSharedRef<SWidget> SBangoYapDragRow::MakeGrip(const TWeakPtr<SWidget>& Owner, const FText& ToolTipText, bool bFullHeight)
+TSharedRef<SWidget> SBangoYapDragRow::MakeGrip(const TWeakPtr<SWidget>& Owner, const FText& ToolTipText, bool bFullHeight,
+	const TSharedPtr<SWidget>& Middle, float MiddleSize)
 {
-	TSharedRef<SWidget> Grip = SNew(SImage)
-		.Image(FAppStyle::GetBrush("Icons.DragHandle"))
-		.DesiredSizeOverride(FVector2D(16, 16))
-		.ColorAndOpacity(BangoYapColor::LightGray);
+	const auto MakeGripImage = []()
+	{
+		return SNew(SImage)
+			.Image(FAppStyle::GetBrush("Icons.DragHandle"))
+			.DesiredSizeOverride(FVector2D(16, 16))
+			.ColorAndOpacity(BangoYapColor::LightGray);
+	};
+	const bool bHasMiddle = bFullHeight && Middle.IsValid();
 
+	TSharedRef<SWidget> Grip = MakeGripImage();
+	if (bHasMiddle)
+	{
+		// A grip in the middle of the top third and of the bottom third; the middle (Middle's room) left to it.
+		Grip = SNew(SVerticalBox)
+			+ SVerticalBox::Slot()
+			.FillHeight(1.0f)
+			.HAlign(HAlign_Center)
+			.VAlign(VAlign_Center)
+			[
+				MakeGripImage()
+			]
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			[
+				SNew(SBox)
+				.HeightOverride(MiddleSize)
+			]
+			+ SVerticalBox::Slot()
+			.FillHeight(1.0f)
+			.HAlign(HAlign_Center)
+			.VAlign(VAlign_Center)
+			[
+				MakeGripImage()
+			];
+	}
 	if (bFullHeight)
 	{
-		// A bar the controls' height, in their dark grey (Yap's control buttons'), the grip in its middle.
+		// A bar the controls' height, in their dark grey (Yap's control buttons'), the grip (or grips) on it.
 		Grip = SNew(SBorder)
 			.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
 			.BorderBackgroundColor(BangoYapColor::DarkGray)
-			.HAlign(HAlign_Center)
-			.VAlign(VAlign_Center)
+			.HAlign(bHasMiddle ? HAlign_Fill : HAlign_Center)
+			.VAlign(bHasMiddle ? VAlign_Fill : VAlign_Center)
 			.Padding(0)
 			[
 				Grip
@@ -211,7 +242,7 @@ TSharedRef<SWidget> SBangoYapDragRow::MakeGrip(const TWeakPtr<SWidget>& Owner, c
 	}
 
 	// A full-height bar is as wide as its slot (the controls' button size); just the grip is GripWidth.
-	return SNew(SBox)
+	const TSharedRef<SWidget> Handle = SNew(SBox)
 		.WidthOverride(bFullHeight ? FOptionalSize() : FOptionalSize(GripWidth))
 		.HAlign(bFullHeight ? HAlign_Fill : HAlign_Center)
 		.VAlign(bFullHeight ? VAlign_Fill : VAlign_Center)
@@ -224,6 +255,27 @@ TSharedRef<SWidget> SBangoYapDragRow::MakeGrip(const TWeakPtr<SWidget>& Owner, c
 		})
 		[
 			Grip
+		];
+	if (!bHasMiddle)
+	{
+		return Handle;
+	}
+	// Middle over the bar's middle.
+	return SNew(SOverlay)
+		+ SOverlay::Slot()
+		[
+			Handle
+		]
+		+ SOverlay::Slot()
+		.HAlign(HAlign_Center)
+		.VAlign(VAlign_Center)
+		[
+			SNew(SBox)
+			.HeightOverride(MiddleSize)
+			.Cursor(EMouseCursor::Default)
+			[
+				Middle.ToSharedRef()
+			]
 		];
 }
 
