@@ -8,6 +8,7 @@
 #include "SGraphPanel.h"
 #include "Widgets/Layout/SDPIScaler.h"
 #include "Widgets/SBoxPanel.h"
+#include "Widgets/SOverlay.h"
 #include "Styling/AppStyle.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Images/SImage.h"
@@ -149,40 +150,60 @@ void SBangoYapDragRow::Construct(const FArguments& InArgs)
 	const auto PlaceBelow = [this]() { const TSharedPtr<FBangoYapRowDragOp> Op = GetActiveDrag(); return Op.IsValid() ? GetPlace(*Op, false) : FBangoYapDropPlace(); };
 	const auto SourcePlace = [this]() { const TSharedPtr<FBangoYapRowDragOp> Op = GetActiveDrag(); return Op.IsValid() ? Op->GetSourcePlace() : FBangoYapDropPlace(); };
 
-	// The gap above, the row (a gap in its place while it's dragged), the gap below.
-	ChildSlot
+	// The space above (its drop gap drawn while a drag is going), the row, and the space below the last of a list.
+	// While it's dragged, the row is hidden but keeps its size, and a drop gap fills it (dropping there changes nothing).
+	TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
+	Box->AddSlot()
+	.AutoHeight()
 	[
-		SNew(SVerticalBox)
-		+ SVerticalBox::Slot()
-		.AutoHeight()
-		[
-			MakeDropGap([this]() { return ShowsGap(true); }, PlaceAbove)
-		]
-		+ SVerticalBox::Slot()
-		.AutoHeight()
+		MakeDropGap([this]() { return ShowsGap(true); }, PlaceAbove)
+	];
+	Box->AddSlot()
+	.AutoHeight()
+	[
+		SNew(SOverlay)
+		+ SOverlay::Slot()
 		[
 			SNew(SBox)
-			.Visibility_Lambda([this]() { return bDragging ? EVisibility::Collapsed : EVisibility::Visible; })
+			.Visibility_Lambda([this]() { return bDragging ? EVisibility::Hidden : EVisibility::Visible; })
 			[
 				InArgs._Content.Widget
 			]
 		]
-		+ SVerticalBox::Slot()
-		.AutoHeight()
+		+ SOverlay::Slot()
 		[
-			MakeDropGap([this]() { return bDragging; }, SourcePlace)
+			MakeDropGapFill([this]() { return bDragging; }, SourcePlace)
 		]
-		+ SVerticalBox::Slot()
+	];
+	if (bLastInList)
+	{
+		Box->AddSlot()
 		.AutoHeight()
 		[
 			MakeDropGap([this]() { return ShowsGap(false); }, PlaceBelow)
-		]
+		];
+	}
+	ChildSlot
+	[
+		Box
 	];
 }
 
 TSharedRef<SWidget> SBangoYapDragRow::MakeDropGap(TFunction<bool()> IsShown, TFunction<FBangoYapDropPlace()> GetGapPlace)
 {
-	return SNew(SBorder)
+	// Its space always kept; the gap drawn in its middle while it's shown.
+	return SNew(SBox)
+		.HeightOverride(RowGapSpace)
+		.VAlign(VAlign_Center)
+		.Visibility(EVisibility::HitTestInvisible)
+		[
+			MakeDropGapFill(MoveTemp(IsShown), MoveTemp(GetGapPlace), DropGapHeight)
+		];
+}
+
+TSharedRef<SWidget> SBangoYapDragRow::MakeDropGapFill(TFunction<bool()> IsShown, TFunction<FBangoYapDropPlace()> GetGapPlace, float Height)
+{
+	TSharedRef<SBorder> Fill = SNew(SBorder)
 		.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
 		.BorderBackgroundColor_Lambda([GetGapPlace]()
 		{
@@ -191,11 +212,35 @@ TSharedRef<SWidget> SBangoYapDragRow::MakeDropGap(TFunction<bool()> IsShown, TFu
 			return FSlateColor(BangoYapColor::LightBlue.CopyWithNewOpacity(bPicked ? 0.95f : 0.35f));
 		})
 		.Padding(0)
-		.Visibility_Lambda([IsShown]() { return IsShown() ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
-		[
-			SNew(SBox)
-			.HeightOverride(DropGapHeight)
-		];
+		.Visibility_Lambda([IsShown]() { return IsShown() ? EVisibility::HitTestInvisible : EVisibility::Hidden; });
+	if (Height > 0.0f)
+	{
+		Fill->SetContent(SNew(SBox).HeightOverride(Height));
+	}
+	return Fill;
+}
+
+TSharedRef<SWidget> SBangoYapDragRow::MakePlaceGap(const TWeakPtr<SWidget>& Owner, const FBangoYapDropPlace& Place, FBangoYapRowDragOp::EKind ForKind)
+{
+	// The drag going on now, if it's of ForKind and from Owner's node.
+	const auto IsShown = [Owner, ForKind]()
+	{
+		if (!FSlateApplication::Get().IsDragDropping())
+		{
+			return false;
+		}
+		const TSharedPtr<FDragDropOperation> Dragging = FSlateApplication::Get().GetDragDroppingContent();
+		if (!Dragging.IsValid() || !Dragging->IsOfType<FBangoYapRowDragOp>())
+		{
+			return false;
+		}
+		const TSharedPtr<FBangoYapRowDragOp> Op = StaticCastSharedPtr<FBangoYapRowDragOp>(Dragging);
+		const TSharedPtr<SWidget> Pinned = Owner.Pin();
+		const TSharedPtr<SGraphNode> Node = Pinned.IsValid() ? BangoYapGraphNodeAccess::FindOwningNode(Pinned) : nullptr;
+		return Op->Kind == ForKind && Node.IsValid() && Op->Node.Pin() == Node;
+	};
+
+	return MakeDropGap(IsShown, [Place]() { return Place; });
 }
 
 FBangoYapDropPlace SBangoYapDragRow::GetPlace(const FBangoYapRowDragOp& Op, bool bAbove) const
@@ -293,8 +338,8 @@ bool SBangoYapDragRow::PickPlace(const FGeometry& MyGeometry, const FDragDropEve
 	}
 	// The top or bottom half of its content (the gaps it shows left out).
 	const FVector2f Local = MyGeometry.AbsoluteToLocal(DragDropEvent.GetScreenSpacePosition());
-	const float GapAbove = ShowsGapFor(*Op, true) ? DropGapHeight : 0.0f;
-	const float GapBelow = ShowsGapFor(*Op, false) ? DropGapHeight : 0.0f;
+	const float GapAbove = RowGapSpace;
+	const float GapBelow = bLastInList ? RowGapSpace : 0.0f;
 	const float ContentHeight = MyGeometry.GetLocalSize().Y - GapAbove - GapBelow;
 	bOutAbove = (Local.Y - GapAbove) < ContentHeight * 0.5f;
 	if (!CanDrop(*Op, bOutAbove))

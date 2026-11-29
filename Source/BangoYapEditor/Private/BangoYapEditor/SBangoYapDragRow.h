@@ -112,11 +112,24 @@ public:
 
 	void Construct(const FArguments& InArgs);
 
-	/** A drop gap's height. */
-	static constexpr float DropGapHeight = 8.0f;
+	/** A drop gap's height (drawn in the middle of its space, RowGapSpace). */
+	static constexpr float DropGapHeight = 4.0f;
+	/**
+	 * The space kept above every row (and below the last of a list), drag or not: where its drop gap is drawn while a
+	 * drag is going. Kept always, so nothing moves when a drag begins.
+	 */
+	static constexpr float RowGapSpace = 8.0f;
 
-	/** Whether it's being dragged (its place is a drop gap). */
+	/** Whether it's being dragged (its place, its own height, is a drop gap). */
 	void SetDragging(bool bInDragging) { bDragging = bInDragging; }
+
+	/**
+	 * A drop gap that stands for Place, put anywhere in a row (an empty entry's, under its condition row, where its
+	 * first line would go): its space (RowGapSpace) kept always; drawn while a drag of kind ForKind from Owner's node is
+	 * going, brighter while Place is the place picked. It takes no drops itself: the row it's in picks Place for the
+	 * pointer over it.
+	 */
+	static TSharedRef<SWidget> MakePlaceGap(const TWeakPtr<SWidget>& Owner, const FBangoYapDropPlace& Place, FBangoYapRowDragOp::EKind ForKind);
 
 	/** No place is picked any more (the drag ended). */
 	static void ClearDropPlace() { PickedPlace = FBangoYapDropPlace(); }
@@ -154,8 +167,10 @@ private:
 	bool StopsDrag(const FDragDropEvent& DragDropEvent) const;
 	/** Whether a drop above (or below) it, under the pointer, picks a place: its own (it's the dragged row), or one it takes. */
 	bool PickPlace(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent, FBangoYapDropPlace& OutPlace, bool& bOutAbove) const;
-	/** A drop gap: shown while IsShown, brighter while GetGapPlace is the place picked. */
-	TSharedRef<SWidget> MakeDropGap(TFunction<bool()> IsShown, TFunction<FBangoYapDropPlace()> GetGapPlace);
+	/** A drop gap in its kept space (RowGapSpace): drawn while IsShown, brighter while GetGapPlace is the place picked. */
+	static TSharedRef<SWidget> MakeDropGap(TFunction<bool()> IsShown, TFunction<FBangoYapDropPlace()> GetGapPlace);
+	/** The drop gap itself: Height tall (0: as tall as its slot, filling the dragged row's place); hidden, but keeping its size, while not shown. */
+	static TSharedRef<SWidget> MakeDropGapFill(TFunction<bool()> IsShown, TFunction<FBangoYapDropPlace()> GetGapPlace, float Height = 0.0f);
 
 	bool bCanDrag = true;
 	FBangoYapRowDragOp::EKind Kind = FBangoYapRowDragOp::EKind::Statement;

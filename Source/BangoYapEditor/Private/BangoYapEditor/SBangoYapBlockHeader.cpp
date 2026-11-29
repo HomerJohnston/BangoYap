@@ -807,13 +807,34 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 	// The whole entry (its condition row and its lines) is one drag row: dragged from its badge, background or grab
 	// handle, it's dropped above or below another entry (above the default only). A line or option goes into it
 	// through its lines' gaps; over its condition row or padding, first (top half) or last (bottom half), lighting the
-	// first line's gap above or the last one's below; into an empty entry, through the gap above it.
+	// first line's gap above or the last one's below; anywhere over an empty entry, lighting the gap under its
+	// condition row.
 	TFunction<void(int32, int32)> MoveEntry = Context.MoveEntry;
 	TFunction<bool(int32, int32, int32, int32, FString&)> MoveEntryStatement = Context.MoveEntryStatement;
 	const int32 StatementCount = Context.EntryStatements.IsValidIndex(Entry) ? Context.EntryStatements[Entry].Num() : 0;
 
 	TSharedRef<SWidget> Content = Header;
-	if (bInRow)
+	if (bInRow && StatementCount == 0)
+	{
+		// An empty entry: where its first line would go, under its condition row, a drop gap while a line is dragged.
+		FBangoYapDropPlace FirstLine;
+		FirstLine.Kind = (uint8)FBangoYapRowDragOp::EKind::Statement;
+		FirstLine.Entry = Entry;
+		FirstLine.Index = 0;
+		Content = SNew(SVerticalBox)
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			[
+				Header
+			]
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			.Padding(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 2.0f, Bango::NodePins::EdgeInset, 2.0f)
+			[
+				SBangoYapDragRow::MakePlaceGap(Header, FirstLine, FBangoYapRowDragOp::EKind::Statement)
+			];
+	}
+	else if (bInRow)
 	{
 		// Its lines or options under it, indented; their pins (an option's) on the node's right edge.
 		Content = SNew(SVerticalBox)
@@ -842,10 +863,10 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		.bLastInList(Entry == Count - 1)
 		.ShowsDropPlace([Entry, bInRow, bDefault, LastMovable, StatementCount](const FBangoYapRowDragOp& Op, bool bAbove)
 		{
-			// A line or option: the places shown are its lines' own, so an entry shows one only when it has none.
+			// A line or option: the places shown are its lines' own (an empty entry's is under its condition row).
 			if (Op.Kind == FBangoYapRowDragOp::EKind::Statement)
 			{
-				return bInRow && StatementCount == 0 && bAbove;
+				return false;
 			}
 			// An entry: as CanDrop.
 			if (bDefault && !bAbove)
@@ -866,10 +887,14 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 			if (Op.Kind == FBangoYapRowDragOp::EKind::Statement)
 			{
 				// Over its condition row or padding (its lines take their own): first in it from its top half, last
-				// from its bottom half; an empty entry, through the gap above it. Not where it already is.
-				if (!bInRow || (StatementCount == 0 && !bAbove))
+				// from its bottom half; anywhere over an empty entry, as its first line. Not where it already is.
+				if (!bInRow)
 				{
 					return false;
+				}
+				if (StatementCount == 0)
+				{
+					return true;
 				}
 				const bool bAlreadyThere = Op.Entry == Entry && (bAbove ? Op.Index == 0 : Op.Index == StatementCount - 1);
 				return !bAlreadyThere;
