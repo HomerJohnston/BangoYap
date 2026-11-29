@@ -34,13 +34,17 @@ namespace BangoYapLineDecoratorPrivate
 		{
 			return LOCTEXT("Title_AddPrompt", "Prompt");
 		}
+		if (CommandName == TEXT("AddPromptM"))
+		{
+			return LOCTEXT("Title_AddPromptM", "Prompt (mature)");
+		}
 		return LOCTEXT("Title_Say", "Say");
 	}
 }
 
 const TArray<FString>& FBangoYapLineDecorator::GetCommandNames()
 {
-	static const TArray<FString> Names = { TEXT("Say"), TEXT("SayM"), TEXT("AddPrompt") };
+	static const TArray<FString> Names = { TEXT("Say"), TEXT("SayM"), TEXT("AddPrompt"), TEXT("AddPromptM") };
 	return Names;
 }
 
@@ -90,6 +94,10 @@ TOptional<FText> FBangoYapLineDecorator::GetTooltip(const FBangoNodeDecoratorCon
 	if (Context.CommandName == TEXT("AddPrompt"))
 	{
 		return LOCTEXT("ToolTip_AddPrompt", "One of the prompt's choices: said by the speaker when the player picks it, then its block runs.");
+	}
+	if (Context.CommandName == TEXT("AddPromptM"))
+	{
+		return LOCTEXT("ToolTip_AddPromptM", "One of the prompt's choices, with mature and child-safe texts and titles (hold Shift over it to see the child-safe ones): said by the speaker when the player picks it, then its block runs.");
 	}
 	if (Context.CommandName == TEXT("SayM"))
 	{

@@ -43,8 +43,8 @@ FBangoYapLineData FBangoYapLineData::FromContext(const FBangoNodeDecoratorContex
 	FBangoYapLineData Data;
 	Data.CommandName = Context.CommandName;
 	Data.bDisabled = Context.bDisabled;
-	Data.bMature = Context.CommandName == TEXT("SayM");
-	Data.bPrompt = Context.CommandName == TEXT("AddPrompt");
+	Data.bMature = Context.CommandName == TEXT("SayM") || Context.CommandName == TEXT("AddPromptM");
+	Data.bPrompt = Context.CommandName == TEXT("AddPrompt") || Context.CommandName == TEXT("AddPromptM");
 
 	if (!Context.Layout)
 	{
@@ -64,7 +64,11 @@ FBangoYapLineData FBangoYapLineData::FromContext(const FBangoNodeDecoratorContex
 	}
 	if (Data.bPrompt)
 	{
-		Data.TitleText = ReadTextField(Layout, TEXT("TitleText"));
+		Data.TitleText = ReadTextField(Layout, Data.bMature ? TEXT("MatureTitleText") : TEXT("TitleText"));
+		if (Data.bMature)
+		{
+			Data.ChildSafeTitleText = ReadTextField(Layout, TEXT("ChildSafeTitleText"));
+		}
 	}
 
 	Data.TimeMode = ReadSetting(Layout, ELineSetting::TimeMode);
@@ -99,7 +103,8 @@ bool FBangoYapLineData::RowCoversField(const FBangoNodeDecoratorContext& Context
 		return IsTargetEditableInRow(ParseSpeakerTarget(GetFieldText(Layout, TEXT("Target"))));
 	}
 
-	if (Label == TEXT("Text") || Label == TEXT("MatureText") || Label == TEXT("ChildSafeText") || Label == TEXT("TitleText"))
+	if (Label == TEXT("Text") || Label == TEXT("MatureText") || Label == TEXT("ChildSafeText") || Label == TEXT("TitleText")
+		|| Label == TEXT("MatureTitleText") || Label == TEXT("ChildSafeTitleText"))
 	{
 		const FTextValue Value = ReadTextField(Layout, *Label);
 		return !Value.bPresent || Value.bLiteral;
@@ -346,7 +351,19 @@ void SBangoYapLineRow::Construct(const FArguments& InArgs)
 					SNew(SBangoYapDetailSwitch)
 					.HighDetail()
 					[
-						MakeSpeaker()
+						// The speaker, with who it's said to over its top-right corner, a little outside it.
+						SNew(SOverlay)
+						+ SOverlay::Slot()
+						[
+							MakeSpeaker()
+						]
+						+ SOverlay::Slot()
+						.VAlign(VAlign_Top)
+						.HAlign(HAlign_Right)
+						.Padding(-4)
+						[
+							MakeDirectedAt()
+						]
 					]
 					.OnMakeLowDetail(this, &SBangoYapLineRow::MakeLowDetailSpeaker)
 				]
@@ -766,20 +783,17 @@ namespace BangoYapLineRowPrivate
 TSharedRef<SWidget> SBangoYapLineRow::MakeLeftColumn()
 {
 	TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
-	if (!Data.bPrompt)
-	{
-		Box->AddSlot()
-		.AutoHeight()
-		.HAlign(HAlign_Center)
-		.Padding(0, 0, 0, 2)
-		[
-			MakeChildSafeToggle()
-		];
-	}
 	Box->AddSlot()
 	.AutoHeight()
 	.HAlign(HAlign_Center)
-	.Padding(0, Data.bPrompt ? 0 : 2, 0, 0)
+	.Padding(0, 0, 0, 2)
+	[
+		MakeChildSafeToggle()
+	];
+	Box->AddSlot()
+	.AutoHeight()
+	.HAlign(HAlign_Center)
+	.Padding(0, 2, 0, 0)
 	[
 		MakeMoodColumn()
 	];
@@ -792,10 +806,17 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeChildSafeToggle()
 	const bool bComplete = Data.bMature && Data.Text.bPresent && Data.ChildSafeText.bPresent
 		&& !(Data.Text.bLiteral && Data.Text.Source.IsEmpty()) && !(Data.ChildSafeText.bLiteral && Data.ChildSafeText.Source.IsEmpty());
 	const FLinearColor IconColor = !Data.bMature ? BangoYapColor::LightGray.CopyWithNewOpacity(0.5f) : bComplete ? BangoYapColor::LightBlue : BangoYapColor::Red;
-	const bool bCanSwap = CanEdit() && (bool)Data.ReplaceStatement;
+	// An option can't be switched from here yet: replacing it would lose its block (BangoScripts request 11).
+	const bool bCanSwap = CanEdit() && (bool)Data.ReplaceStatement && !Data.bPrompt;
 
 	FText ToggleToolTip;
-	if (!bCanSwap)
+	if (Data.bPrompt)
+	{
+		ToggleToolTip = Data.bMature
+			? LOCTEXT("ChildSafe_PromptOn", "Has child-safe texts (AddPromptM): Shift shows them. Change the command to AddPrompt to take them out (an option can't be switched from here yet).")
+			: LOCTEXT("ChildSafe_PromptOff", "No child-safe texts (AddPrompt). Change the command to AddPromptM to add them (an option can't be switched from here yet).");
+	}
+	else if (!bCanSwap)
 	{
 		ToggleToolTip = Data.bMature
 			? LOCTEXT("ChildSafe_OnFixed", "Has a child-safe text (SayM). Change the command to Say to take it out (a line on its own node can't be switched from here yet).")
@@ -874,8 +895,9 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeMoodMenu()
 
 TSharedRef<SWidget> SBangoYapLineRow::MakeUpperBar()
 {
-	// As Yap's CreateUpperFragmentBar: a 20 px bar over the line, the progression toggles at its right. (Yap's
-	// activation counter and conditions have no BangoYap command yet; the line ID is on the text box.)
+	// As Yap's CreateUpperFragmentBar: a 20 px bar over the line, the time summary at its right. (The progression
+	// toggles are on the text box's top-right corner; Yap's activation counter and conditions have no BangoYap command
+	// yet; the line ID is on the text box.)
 	return SNew(SBox)
 		.HeightOverride(20)
 		[
@@ -892,21 +914,19 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeUpperBar()
 			[
 				MakeTimeSummary()
 			]
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.VAlign(VAlign_Center)
-			.Padding(2, -2, 0, -2)
-			[
-				SNew(SBangoYapProgressionSettings)
-				.Interruptible(Data.Interruptible)
-				.Advance(Data.Advance)
-				.bEditable(CanEdit())
-				.OnSet_Lambda([this](ELineSetting Setting, int32 Value)
-				{
-					SetFields({ { GetSettingLabel(Setting), MakeSettingScript(Setting, Value) } });
-				})
-			]
 		];
+}
+
+TSharedRef<SWidget> SBangoYapLineRow::MakeProgression()
+{
+	return SNew(SBangoYapProgressionSettings)
+		.Interruptible(Data.Interruptible)
+		.Advance(Data.Advance)
+		.bEditable(CanEdit())
+		.OnSet_Lambda([this](ELineSetting Setting, int32 Value)
+		{
+			SetFields({ { GetSettingLabel(Setting), MakeSettingScript(Setting, Value) } });
+		});
 }
 
 TSharedRef<SWidget> SBangoYapLineRow::MakeTimeSummary()
@@ -1124,7 +1144,8 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTextColumn()
 				.HAlign(HAlign_Right)
 				.Padding(-4)
 				[
-					MakeDirectedAt()
+					// The progression toggles, over the text's top-right corner, a little outside it.
+					MakeProgression()
 				]
 				+ SOverlay::Slot()
 				.VAlign(VAlign_Bottom)
@@ -1187,6 +1208,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTextMenu()
 		.Text(Data.Text)
 		.ChildSafeText(Data.ChildSafeText)
 		.TitleText(Data.TitleText)
+		.ChildSafeTitleText(Data.ChildSafeTitleText)
 		.bMature(Data.bMature)
 		.bPrompt(Data.bPrompt)
 		.TimeMode(Data.TimeMode)
@@ -1198,7 +1220,8 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTextMenu()
 			SetFields({
 				{ Data.bMature ? TEXT("MatureText") : TEXT("Text"), Result.Text },
 				{ TEXT("ChildSafeText"), Result.ChildSafeText },
-				{ TEXT("TitleText"), Result.TitleText },
+				{ Data.bMature ? TEXT("MatureTitleText") : TEXT("TitleText"), Result.TitleText },
+				{ TEXT("ChildSafeTitleText"), Result.ChildSafeTitleText },
 				{ TEXT("TimeMode"), Result.TimeMode },
 				{ TEXT("Padding"), Result.Padding },
 			});
@@ -1286,7 +1309,16 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeDialogueText()
 
 TSharedRef<SWidget> SBangoYapLineRow::MakeTitleText()
 {
-	const bool bHas = Data.TitleText.bPresent && !Data.TitleText.Source.IsEmpty();
+	// AddPromptM: Shift shows the child-safe title (light blue), as it does the child-safe text.
+	const auto ShownTitle = [this]() -> const FTextValue&
+	{
+		return ShowsChildSafe() && Data.ChildSafeTitleText.bPresent ? Data.ChildSafeTitleText : Data.TitleText;
+	};
+	const auto HasTitle = [this, ShownTitle]()
+	{
+		const FTextValue& Title = ShownTitle();
+		return Title.bPresent && !Title.Source.IsEmpty();
+	};
 
 	return SNew(SBorder)
 		.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite))
@@ -1300,15 +1332,23 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTitleText()
 			[
 				SNew(STextBlock)
 				.Font(FBangoYapEditorStyle::TitleFont())
-				.Text(FText::FromString(Data.TitleText.Source))
-				.ColorAndOpacity(Data.TitleText.bLiteral || !Data.TitleText.bPresent ? BangoYapColor::YellowGray : BangoYapColor::LightYellow)
+				.Text_Lambda([ShownTitle]() { return FText::FromString(ShownTitle().Source); })
+				.ColorAndOpacity_Lambda([this, ShownTitle]()
+				{
+					const FTextValue& Title = ShownTitle();
+					if (&Title == &Data.ChildSafeTitleText)
+					{
+						return FSlateColor(BangoYapColor::LightBlue);
+					}
+					return FSlateColor(Title.bLiteral || !Title.bPresent ? BangoYapColor::YellowGray : BangoYapColor::LightYellow);
+				})
 			]
 			+ SOverlay::Slot()
 			.VAlign(VAlign_Center)
 			.HAlign(HAlign_Center)
 			[
 				SNew(STextBlock)
-				.Visibility(bHas ? EVisibility::Hidden : EVisibility::HitTestInvisible)
+				.Visibility_Lambda([HasTitle]() { return HasTitle() ? EVisibility::Hidden : EVisibility::HitTestInvisible; })
 				.Font(FBangoYapEditorStyle::TitleFont())
 				.Text(LOCTEXT("TitleText_None", "Title Text (None)"))
 				.ColorAndOpacity(BangoYapColor::White_Glass)

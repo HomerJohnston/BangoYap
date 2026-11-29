@@ -3,6 +3,7 @@
 //   Speech(RunMode, Config, Interruptible, Advance) { ... }        a group of lines
 //   Speaker Say(Text, Mood, TimeMode, Padding, Interruptible, Advance);   in a Speech, or on its own (Speech(RUN_ALL))
 //   Speaker SayM(MatureText, ChildSafeText, Mood, ...);
+//   Speaker AddPromptM(MatureText, ChildSafeText, MatureTitleText, ChildSafeTitleText, Mood, ...) { ... }
 //   Conversation(Name) { ... }                                      speech in it is the conversation's
 //   Prompt(Config) { ... }                                          the player chooses one of its entries
 //   Speaker AddPrompt(Text, TitleText, Mood, ...) { ... }           said when chosen, then its block runs
@@ -145,6 +146,8 @@ namespace BangoYapPrivate
 		int32 BlockNumber = -1;
 		/** A prompt entry: the Prompt block's entry it's written in (entry if (...):), or -1. */
 		int32 EntryNumber = -1;
+		/** AddPromptM: the title text for child-safe players (empty: TitleText). */
+		FText ChildSafeTitleText;
 
 		FFields ToFields() const
 		{
@@ -152,7 +155,7 @@ namespace BangoYapPrivate
 				ToField(Speaker), ToField(DirectedAt), ToField(LineID), MatureText, ChildSafeText, TitleText, ToField(Mood),
 				ToField(TimeMode), ToField(bHasPadding), ToField(Padding), ToField(Interruptible), ToField(Advance),
 				ToField(ConfigName), ToField(ConversationID), ToField(ConversationName), ToField(SpeechHandle),
-				ToField(Elapsed), ToField(BlockNumber), ToField(EntryNumber),
+				ToField(Elapsed), ToField(BlockNumber), ToField(EntryNumber), ChildSafeTitleText,
 			};
 		}
 
@@ -177,6 +180,7 @@ namespace BangoYapPrivate
 			Elapsed = FieldFloat(Fields, 16);
 			BlockNumber = Fields.IsValidIndex(17) ? FieldInt(Fields, 17) : -1;
 			EntryNumber = Fields.IsValidIndex(18) ? FieldInt(Fields, 18) : -1;
+			ChildSafeTitleText = Fields.IsValidIndex(19) ? FieldText(Fields, 19) : FText::GetEmpty();
 		}
 	};
 
@@ -487,13 +491,13 @@ namespace BangoYapPrivate
 	}
 
 	/** A child-safe text's key should be its line's ID with the suffix (Project Settings > Yap): a warning if not. */
-	static void CheckChildSafeKey(const FLineRecord& Line)
+	static void CheckChildSafeKey(const FLineRecord& Line, const TCHAR* CommandName = TEXT("SayM"))
 	{
 		const FString ChildSafeKey = GetLineID(Line.ChildSafeText);
 		const FString Expected = Line.LineID + GetDefault<UYapSettings>()->ChildSafeKeySuffix;
 		if (!Line.LineID.IsEmpty() && ChildSafeKey != Expected)
 		{
-			Bango::ReportNote(FString::Printf(TEXT("SayM: the child-safe text's key is '%s', but for the line '%s' it should be '%s'."), *ChildSafeKey, *Line.LineID, *Expected), FColor::Yellow, true);
+			Bango::ReportNote(FString::Printf(TEXT("%s: the child-safe text's key is '%s', but for the line '%s' it should be '%s'."), CommandName, *ChildSafeKey, *Line.LineID, *Expected), FColor::Yellow, true);
 		}
 	}
 
@@ -547,6 +551,7 @@ namespace BangoYapPrivate
 		OutRequest.MatureText = Line.MatureText;
 		OutRequest.ChildSafeText = Line.ChildSafeText;
 		OutRequest.TitleText = Line.TitleText;
+		OutRequest.ChildSafeTitleText = Line.ChildSafeTitleText;
 		OutRequest.Mood = Line.Mood.IsEmpty() ? NAME_None : FName(*Line.Mood);
 		OutRequest.TimeMode = static_cast<EYapTimeMode>(Line.TimeMode);
 		OutRequest.bHasPadding = Line.bHasPadding;
@@ -1365,10 +1370,10 @@ namespace BangoYapPrivate
 			.Param(TEXT("Config"), FBangoType::String(), TEXT("The speech config's name; nil: the project's default")).MayBeNil()
 			.Block()
 			.Entries(/*bOptional*/ true)
-			.EntriesHold({ TEXT("AddPrompt") }, /*bMany*/ true)
+			.EntriesHold({ TEXT("AddPrompt"), TEXT("AddPromptM") }, /*bMany*/ true)
 			.DefaultHoldsAnything()
 			.InCategory(Category)
-			.Describe(TEXT("Shows the player the AddPrompts reached in its block, and waits for their choice: the chosen one is said, then its block runs. Must be in a conversation. With none reached, does nothing. Its block can be a list of entries (entry if (condition): / entry:), each holding only AddPrompt options: an entry's options are shown while its condition holds, even if it comes true while the player chooses. A default: (the bypass) runs instead when no option can be shown, at the start or later, and holds anything (a goto out of the conversation, say)."));
+			.Describe(TEXT("Shows the player the AddPrompts reached in its block, and waits for their choice: the chosen one is said, then its block runs. Must be in a conversation. With none reached, does nothing. Its block can be a list of entries (entry if (condition): / entry:), each holding only AddPrompt and AddPromptM options: an entry's options are shown while its condition holds, even if it comes true while the player chooses. A default: (the bypass) runs instead when no option can be shown, at the start or later, and holds anything (a goto out of the conversation, say)."));
 
 		Command.Start = [](FBangoCommandCall& Call)
 		{
@@ -1525,27 +1530,46 @@ namespace BangoYapPrivate
 		Register(Command);
 	}
 
-	static void RegisterAddPrompt()
+	// Speaker AddPrompt(Text, TitleText, ...) { ... } and
+	// Speaker AddPromptM(MatureText, ChildSafeText, MatureTitleText, ChildSafeTitleText, ...) { ... }
+
+	static void RegisterAddPrompt(bool bMature)
 	{
 		const FBangoTypeVar Who(TEXT("T"));
 
-		FBangoCommandSignature Signature = FBangoCommandSignature::Make(TEXT("AddPrompt"))
+		FBangoCommandSignature Signature = FBangoCommandSignature::Make(bMature ? TEXT("AddPromptM") : TEXT("AddPrompt"))
 			.AnyTypeParam(Who, TEXT("speaker"))
-			.Target(Who)
-			.Param(TEXT("Text"), FBangoType::Text(), TEXT("What's said when it's chosen; its key is the line's ID"))
-			.Optional()
-			.Param(TEXT("TitleText"), FBangoType::Text(), TEXT("What the player picks; nil: the text")).MayBeNil();
+			.Target(Who);
+
+		if (bMature)
+		{
+			Signature
+				.Param(TEXT("MatureText"), FBangoType::Text(), TEXT("What's said to mature players when it's chosen; its key is the line's ID"))
+				.Param(TEXT("ChildSafeText"), FBangoType::Text(), TEXT("What's said to child-safe players when it's chosen; its key is the line's ID with the child-safe suffix"))
+				.Optional()
+				.Param(TEXT("MatureTitleText"), FBangoType::Text(), TEXT("What mature players pick; nil: the mature text")).MayBeNil()
+				.Param(TEXT("ChildSafeTitleText"), FBangoType::Text(), TEXT("What child-safe players pick; nil: the mature title (or the child-safe text, without one)")).MayBeNil();
+		}
+		else
+		{
+			Signature
+				.Param(TEXT("Text"), FBangoType::Text(), TEXT("What's said when it's chosen; its key is the line's ID"))
+				.Optional()
+				.Param(TEXT("TitleText"), FBangoType::Text(), TEXT("What the player picks; nil: the text")).MayBeNil();
+		}
 
 		AddLineSettings(Signature)
 			.Inside(TEXT("Prompt"))
 			.Block()
 			.InCategory(Category)
-			.Describe(TEXT("One of a prompt's options: said by a character (an ID, or an actor with a Yap Character Component; or [speaker, directedAt]) when the player chooses it, then its block runs. In a Prompt's entry (entry if (condition):), it's shown while the condition holds."));
+			.Describe(bMature
+				? TEXT("One of a prompt's options, with mature and child-safe texts (and titles): said by a character (an ID, or an actor with a Yap Character Component; or [speaker, directedAt]) when the player chooses it, then its block runs. In a Prompt's entry (entry if (condition):), it's shown while the condition holds.")
+				: TEXT("One of a prompt's options: said by a character (an ID, or an actor with a Yap Character Component; or [speaker, directedAt]) when the player chooses it, then its block runs. In a Prompt's entry (entry if (condition):), it's shown while the condition holds."));
 
 		FBangoCommand Command;
 		Command.Signature = Signature;
 
-		Command.Start = [](FBangoCommandCall& Call)
+		Command.Start = [bMature](FBangoCommandCall& Call)
 		{
 			TArray<FFields> Rows;
 			if (!Call.OuterBlockState || !ValueToRows(*Call.OuterBlockState, Rows))
@@ -1571,12 +1595,34 @@ namespace BangoYapPrivate
 			Entry.MatureText = Text->GetText();
 			Entry.LineID = GetLineID(Entry.MatureText);
 
-			if (const FBangoValue* Title = Arg(Call, 1))
+			// AddPromptM: the child-safe text, then the two titles.
+			int32 Next = 1;
+			if (bMature)
+			{
+				const FBangoValue* ChildSafe = Arg(Call, Next++);
+				if (!ChildSafe)
+				{
+					return Call.Fail(TEXT("The entry's child-safe text is nil."));
+				}
+				Entry.ChildSafeText = ChildSafe->GetText();
+				CheckChildSafeKey(Entry, TEXT("AddPromptM"));
+			}
+
+			if (const FBangoValue* Title = Arg(Call, Next))
 			{
 				Entry.TitleText = Title->GetText();
 			}
+			++Next;
+			if (bMature)
+			{
+				if (const FBangoValue* ChildSafeTitle = Arg(Call, Next))
+				{
+					Entry.ChildSafeTitleText = ChildSafeTitle->GetText();
+				}
+				++Next;
+			}
 
-			if (!ReadLineSettings(Call, 2, Entry, Error))
+			if (!ReadLineSettings(Call, Next, Entry, Error))
 			{
 				return Call.Fail(Error);
 			}
@@ -1771,6 +1817,7 @@ void BangoYap::RegisterCommands()
 	RegisterSay(true);
 	RegisterConversation();
 	RegisterPrompt();
-	RegisterAddPrompt();
+	RegisterAddPrompt(false);
+	RegisterAddPrompt(true);
 	RegisterSpeechFocus();
 }

@@ -43,6 +43,7 @@ void SBangoYapTextEditor::Construct(const FArguments& InArgs)
 	Text = InArgs._Text;
 	ChildSafeText = InArgs._ChildSafeText;
 	TitleText = InArgs._TitleText;
+	ChildSafeTitleText = InArgs._ChildSafeTitleText;
 	bMature = InArgs._bMature;
 	bPrompt = InArgs._bPrompt;
 	OnApply = InArgs._OnApply;
@@ -140,6 +141,23 @@ void SBangoYapTextEditor::Construct(const FArguments& InArgs)
 			.Font(FBangoYapEditorStyle::TitleFont())
 			.HintText(LOCTEXT("TextEditor_Title_None", "Title Text (None)"))
 		];
+
+		// AddPromptM: the child-safe title
+		if (bMature)
+		{
+			Box->AddSlot().AutoHeight().Padding(0, 8, 0, 2)
+			[
+				Label(LOCTEXT("TextEditor_ChildSafeTitle", "Child-safe title text"), LOCTEXT("TextEditor_ChildSafeTitle_ToolTip", "What child-safe players see in the list of choices. Empty: the title text. Its key is the title's key with the project's child-safe suffix."))
+			];
+			Box->AddSlot().AutoHeight()
+			[
+				SAssignNew(ChildSafeTitleBox, SEditableTextBox)
+				.Text(FText::FromString(ChildSafeTitleText.Source))
+				.Font(FBangoYapEditorStyle::TitleFont())
+				.ForegroundColor(BangoYapColor::LightBlue)
+				.HintText(LOCTEXT("TextEditor_ChildSafeTitle_None", "Child-safe Title Text (None)"))
+			];
+		}
 	}
 
 	// Time settings, under a line as in Yap's editor
@@ -251,6 +269,17 @@ void SBangoYapTextEditor::Apply()
 		{
 			// An empty title clears the field: the line's own text is shown.
 			Result.TitleText = NewTitle.IsEmpty() ? FString(TEXT("nil")) : MakeLiteral(TitleText, NewTitle, NewID.IsEmpty() ? FString() : NewID + TEXT("_Title"));
+		}
+	}
+
+	if (bPrompt && bMature && ChildSafeTitleBox.IsValid())
+	{
+		const FString NewTitle = ChildSafeTitleBox->GetText().ToString();
+		const bool bTitleChanged = NewTitle != ChildSafeTitleText.Source || (ChildSafeTitleText.bPresent && !ChildSafeTitleText.bLiteral);
+		if (bTitleChanged || (bIDChanged && ChildSafeTitleText.bPresent))
+		{
+			// Keyed as the title is, with the child-safe suffix (XMS010_Title_ChildSafe).
+			Result.ChildSafeTitleText = NewTitle.IsEmpty() ? FString(TEXT("nil")) : MakeLiteral(ChildSafeTitleText, NewTitle, NewID.IsEmpty() ? FString() : MakeChildSafeKey(NewID + TEXT("_Title")));
 		}
 	}
 

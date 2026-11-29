@@ -23,8 +23,10 @@ struct FBangoYapLineData
 	BangoYapEditor::FTextValue Text;
 	/** SayM: ChildSafeText. */
 	BangoYapEditor::FTextValue ChildSafeText;
-	/** AddPrompt: TitleText. */
+	/** AddPrompt: TitleText (AddPromptM: MatureTitleText). */
 	BangoYapEditor::FTextValue TitleText;
+	/** AddPromptM: ChildSafeTitleText. */
+	BangoYapEditor::FTextValue ChildSafeTitleText;
 
 	/** The mood as written: a string's value (`Happy`), or the expression. */
 	FString Mood;
@@ -107,16 +109,16 @@ private:
 
 /**
  * One line of dialogue drawn like a fragment of Yap's Flow dialogue node (SFlowGraphNode_YapFragmentWidget): the mood
- * icon on the left, the speaker's portrait, the text box (with the directed-at portrait on its corner and the line
+ * icon on the left, the speaker's portrait, the text box (with the line
  * ID at its foot), and the title text below it for a prompt entry. Hold Shift to see a SayM's child-safe text.
  *
  * Stage 2: it edits what it shows: the portrait opens a character picker (and takes a dropped character asset), the
- * directed-at portrait on the text box's corner (shown on hover, or when set) picks who it's said to, the mood icon
+ * directed-at portrait on the portrait's top-right corner (shown on hover, or when set) picks who it's said to, the mood icon
  * opens the mood menu, and the text box opens the text editor (text, line ID, child-safe text, title text). The node
  * leaves out the fields the row covers (RowCoversField), but keeps any written as an expression the row can't edit.
  *
- * Stage 3: above the row, Yap's upper bar: the progression toggles at its right (interruptible, advance), and a
- * summary of the line's time settings when they aren't the default (clicking it opens the text editor, which edits
+ * Stage 3: the progression toggles (interruptible, advance) over the text box's top-right corner; above the row,
+ * Yap's upper bar, with a summary of the line's time settings at its right when they aren't the default (clicking it opens the text editor, which edits
  * them as Yap's editor does).
  *
  * Stage 4: under the row, Yap's time bar (SBangoYapTimeBar): the line's speech time and padding to scale, worked out
@@ -146,8 +148,10 @@ public:
 private:
 	TSharedRef<SWidget> MakeSpeaker();
 	TSharedRef<SWidget> MakeMoodColumn();
-	/** The column left of the portrait (as Yap's): the child-safe toggle (not for an AddPrompt) above the mood. */
+	/** The column left of the portrait (as Yap's): the child-safe toggle above the mood. */
 	TSharedRef<SWidget> MakeLeftColumn();
+	/** The progression toggles (interruptible, advance), over the text box's top-right corner. */
+	TSharedRef<SWidget> MakeProgression();
 	/** Yap's child-safe toggle (Icon_Baby): a Say becomes a SayM (the child-safe text a copy of the text, its key the line ID's), and back. */
 	TSharedRef<SWidget> MakeChildSafeToggle();
 	void ToggleChildSafe();

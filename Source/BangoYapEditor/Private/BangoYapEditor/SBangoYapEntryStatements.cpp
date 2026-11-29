@@ -7,7 +7,9 @@
 #include "BangoYapNodeFields.h"
 #include "Editor.h"
 #include "Framework/Application/SlateApplication.h"
+#include "SBangoYapDragRow.h"
 #include "SBangoYapLineRow.h"
+#include "ScopedTransaction.h"
 #include "Styling/AppStyle.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Images/SImage.h"
@@ -269,7 +271,35 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 		]
 	];
 
-	return Row;
+	// Dragged (from its background) within its entry or into another drawn in its row; a line or option dropped on
+	// it goes above or below it.
+	const TWeakPtr<SBangoYapEntryStatements> WeakDropTarget = SharedThis(this);
+	const int32 ThisEntry = Entry;
+	return SNew(SBangoYapDragRow)
+		.Kind(FBangoYapRowDragOp::EKind::Statement)
+		.Entry(Entry)
+		.Index(Index)
+		.DragLabel(bPrompt ? LOCTEXT("Drag_Option", "Move option") : LOCTEXT("Drag_Line", "Move line"))
+		.CanDrop([ThisEntry, Index](const FBangoYapRowDragOp& Op, bool bAbove)
+		{
+			if (Op.Kind != FBangoYapRowDragOp::EKind::Statement)
+			{
+				return false;
+			}
+			// Not onto itself, nor where it already is.
+			const bool bSame = Op.Entry == ThisEntry && (Op.Index == Index || (bAbove && Op.Index == Index - 1) || (!bAbove && Op.Index == Index + 1));
+			return !bSame;
+		})
+		.OnDrop([WeakDropTarget, Index](const FBangoYapRowDragOp& Op, bool bAbove)
+		{
+			if (const TSharedPtr<SBangoYapEntryStatements> This = WeakDropTarget.Pin())
+			{
+				This->DropStatement(Op.Entry, Op.Index, bAbove ? Index : Index + 1);
+			}
+		})
+		[
+			Row
+		];
 }
 
 TSharedRef<SWidget> SBangoYapEntryStatements::MakeRowControl(const FName& Icon, const FText& ToolTipText, TFunction<void()> OnClicked, bool bEnabled, float IconSize)
@@ -423,6 +453,8 @@ bool SBangoYapEntryStatements::Replace(int32 Index, const FString& NewStatement,
 		return false;
 	}
 	const TSharedRef<SWidget> Self = AsShared();
+	// One undoable change: the insert and the remove (each its own transaction) join this one.
+	const FScopedTransaction Transaction(NSLOCTEXT("BangoYapEditor", "ToggleChildSafe", "Toggle Child-Safe Text"));
 	if (!InsertEntryStatement(Entry, Index + 1, NewStatement, OutError))
 	{
 		return false;
@@ -437,6 +469,28 @@ bool SBangoYapEntryStatements::Replace(int32 Index, const FString& NewStatement,
 		SetEntryStatementDisabled(Entry, Index, true, Ignored);
 	}
 	return true;
+}
+
+void SBangoYapEntryStatements::DropStatement(int32 FromEntry, int32 FromIndex, int32 ToIndex)
+{
+	if (!MoveEntryStatement)
+	{
+		return;
+	}
+	// ToIndex is counted with the moved one still there; MoveEntryStatement counts without it.
+	int32 To = ToIndex;
+	if (FromEntry == Entry && FromIndex < To)
+	{
+		--To;
+	}
+	if (FromEntry == Entry && FromIndex == To)
+	{
+		return;
+	}
+	const TSharedRef<SWidget> Self = AsShared();
+	BangoYapGraphNodeAccess::SelectOwningNode(Self);
+	FString Error;
+	Report(MoveEntryStatement(FromEntry, FromIndex, Entry, To, Error), Error);
 }
 
 void SBangoYapEntryStatements::Remove(int32 Index)

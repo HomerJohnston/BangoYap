@@ -25,6 +25,7 @@ public:
 		FString Text;
 		FString ChildSafeText;
 		FString TitleText;
+		FString ChildSafeTitleText;
 		FString TimeMode;
 		FString Padding;
 	};
@@ -38,6 +39,7 @@ public:
 		SLATE_ARGUMENT(BangoYapEditor::FTextValue, Text)
 		SLATE_ARGUMENT(BangoYapEditor::FTextValue, ChildSafeText)
 		SLATE_ARGUMENT(BangoYapEditor::FTextValue, TitleText)
+		SLATE_ARGUMENT(BangoYapEditor::FTextValue, ChildSafeTitleText)
 		SLATE_ARGUMENT(bool, bMature)
 		SLATE_ARGUMENT(bool, bPrompt)
 		SLATE_ARGUMENT(BangoYapEditor::FSettingValue, TimeMode)
@@ -62,6 +64,7 @@ private:
 	BangoYapEditor::FTextValue Text;
 	BangoYapEditor::FTextValue ChildSafeText;
 	BangoYapEditor::FTextValue TitleText;
+	BangoYapEditor::FTextValue ChildSafeTitleText;
 	bool bMature = false;
 	bool bPrompt = false;
 	FOnApply OnApply;
@@ -70,6 +73,7 @@ private:
 	TSharedPtr<SMultiLineEditableTextBox> TextBox;
 	TSharedPtr<SMultiLineEditableTextBox> ChildSafeBox;
 	TSharedPtr<SEditableTextBox> TitleBox;
+	TSharedPtr<SEditableTextBox> ChildSafeTitleBox;
 	TSharedPtr<SEditableTextBox> IDBox;
 	TSharedPtr<SBangoYapTimeSettings> TimeSettings;
 };

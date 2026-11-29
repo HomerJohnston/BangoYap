@@ -3,8 +3,11 @@
 #include "BangoNodeDecorator.h"
 #include "BangoYapEditorStyle.h"
 #include "BangoYapLineTiming.h"
+#include "BangoYapFieldWriter.h"
 #include "BangoYapGraphNodeAccess.h"
+#include "SBangoYapDragRow.h"
 #include "SBangoYapEntryStatements.h"
+#include "ScopedTransaction.h"
 #include "SBangoYapLineSettings.h"
 #include "Editor.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
@@ -683,7 +686,7 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 			SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot()
 			.FillWidth(1.0f)
-			.Padding(Bango::NodePins::EdgeInset, 0, 4, 0)
+			.Padding(Bango::NodePins::EdgeInset + 9, 0, 4, 0)
 			[
 				Make(Context, Entry)
 			]
@@ -737,9 +740,78 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		];
 	}
 
+	// The condition row is the entry's drag handle (from its badge or background): dropped above or below another
+	// entry's (above the default only). A line or option dropped on an entry drawn in its row goes first in it.
+	TFunction<void(int32, int32)> MoveEntry = Context.MoveEntry;
+	TFunction<bool(int32, int32, int32, int32, FString&)> MoveEntryStatement = Context.MoveEntryStatement;
+	const TSharedRef<SWidget> DragHeader = SNew(SBangoYapDragRow)
+		.bCanDrag(!bDefault && (bool)MoveEntry)
+		.Kind(FBangoYapRowDragOp::EKind::Entry)
+		.Entry(Entry)
+		.DragLabel(FText::Format(LOCTEXT("Drag_Entry", "Move entry {0}"), FText::AsNumber(Entry + 1)))
+		.CanDrop([Entry, bInRow, bDefault, LastMovable](const FBangoYapRowDragOp& Op, bool bAbove)
+		{
+			if (Op.Kind == FBangoYapRowDragOp::EKind::Statement)
+			{
+				return bInRow; // into this entry, first
+			}
+			if (bDefault && !bAbove)
+			{
+				return false; // nothing goes below the default
+			}
+			// Where it would end up, counted without it: not where it is now.
+			int32 To = bAbove ? Entry : Entry + 1;
+			if (Op.Entry < To)
+			{
+				--To;
+			}
+			return FMath::Min(To, LastMovable) != Op.Entry;
+		})
+		.OnDrop([Entry, LastMovable, MoveEntry, MoveEntryStatement](const FBangoYapRowDragOp& Op, bool bAbove)
+		{
+			if (Op.Kind == FBangoYapRowDragOp::EKind::Statement)
+			{
+				// First in this entry (unless it's there already).
+				if (MoveEntryStatement && !(Op.Entry == Entry && Op.Index == 0))
+				{
+					FString Error;
+					if (!MoveEntryStatement(Op.Entry, Op.Index, Entry, 0, Error) && !Error.IsEmpty())
+					{
+						FFieldWriter::ReportError(Error);
+					}
+				}
+				return;
+			}
+			if (!MoveEntry)
+			{
+				return;
+			}
+			int32 To = bAbove ? Entry : Entry + 1;
+			if (Op.Entry < To)
+			{
+				--To;
+			}
+			To = FMath::Clamp(To, 0, LastMovable);
+			if (To == Op.Entry)
+			{
+				return;
+			}
+			// MoveEntry swaps an entry with the next or the one before, so a move is a run of swaps, made one
+			// undoable change by this transaction (theirs join it).
+			const FScopedTransaction Transaction(LOCTEXT("MoveEntryTo", "Move Entry"));
+			const int32 Step = To > Op.Entry ? 1 : -1;
+			for (int32 At = Op.Entry; At != To; At += Step)
+			{
+				MoveEntry(At, Step);
+			}
+		})
+		[
+			Header
+		];
+
 	if (!bInRow)
 	{
-		return Header;
+		return DragHeader;
 	}
 
 	// Its lines or options under it, indented; their pins (an option's) on the node's right edge.
@@ -747,7 +819,7 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		+ SVerticalBox::Slot()
 		.AutoHeight()
 		[
-			Header
+			DragHeader
 		]
 		+ SVerticalBox::Slot()
 		.AutoHeight()

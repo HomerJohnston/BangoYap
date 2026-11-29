@@ -57,10 +57,12 @@ private:
 	void Insert(const TCHAR* Command, int32 Index);
 	void Move(int32 Index, int32 Delta);
 	void Remove(int32 Index);
+	/** A line or option dragged here (from this entry or another of the node's): dropped before ToIndex in this entry (counted with it still where it was). */
+	void DropStatement(int32 FromEntry, int32 FromIndex, int32 ToIndex);
 	/**
 	 * Statement Index replaced by NewStatement (a Say turned into a SayM, or back): inserted after it, then it removed.
-	 * Two undoable changes, and its comment doesn't come with it, until BangoScripts can replace a statement's text
-	 * in one go (request 11).
+	 * One undoable change (both in one transaction); its comment doesn't come with it, until BangoScripts can replace
+	 * a statement's text in one go (request 11).
 	 */
 	bool Replace(int32 Index, const FString& NewStatement, bool bDisabled, FString& OutError);
 	void SetDisabled(int32 Index, bool bDisabled);
