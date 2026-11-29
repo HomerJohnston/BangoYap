@@ -50,9 +50,9 @@ struct FBangoYapLineData
 	/** The statement as written (the layout's fields are offsets into it). */
 	FString NodeText;
 	/**
-	 * Replaces the whole statement with another (as written), for the child-safe toggle, which turns a Say into a
-	 * SayM and back. Set by the row's owner where it can (a line drawn in its entry's row); unbound elsewhere (a
-	 * line's own node: BangoScripts request 11), which leaves the toggle off.
+	 * Replaces the whole statement with another (as written), as one change keeping its comment, wires and block: the
+	 * context's SetNodeText (BangoScripts request 11). For the child-safe toggle, which turns a Say into a SayM, or an
+	 * AddPrompt into an AddPromptM, and back. Unbound where the node can't be changed (the toggle is off then).
 	 */
 	TFunction<bool(const FString& NewStatement, FString& OutError)> ReplaceStatement;
 

@@ -30,6 +30,7 @@ FBangoYapDropPlace FBangoYapRowDragOp::GetSourcePlace() const
 	Place.Kind = (uint8)Kind;
 	Place.Entry = Entry;
 	Place.Index = Kind == EKind::Statement ? Index : 0;
+	Place.Node = Node.Pin().Get();
 	return Place;
 }
 
@@ -145,6 +146,9 @@ void SBangoYapDragRow::Construct(const FArguments& InArgs)
 	MakeDragVisual = InArgs._MakeDragVisual;
 	bLastInList = InArgs._bLastInList;
 	ShowsDropPlace = InArgs._ShowsDropPlace;
+	NodeCommand = InArgs._NodeCommand;
+	bCanLeaveNode = InArgs._bCanLeaveNode;
+	MoveToNode = InArgs._MoveToNode;
 
 	const auto PlaceAbove = [this]() { const TSharedPtr<FBangoYapRowDragOp> Op = GetActiveDrag(); return Op.IsValid() ? GetPlace(*Op, true) : FBangoYapDropPlace(); };
 	const auto PlaceBelow = [this]() { const TSharedPtr<FBangoYapRowDragOp> Op = GetActiveDrag(); return Op.IsValid() ? GetPlace(*Op, false) : FBangoYapDropPlace(); };
@@ -220,10 +224,21 @@ TSharedRef<SWidget> SBangoYapDragRow::MakeDropGapFill(TFunction<bool()> IsShown,
 	return Fill;
 }
 
-TSharedRef<SWidget> SBangoYapDragRow::MakePlaceGap(const TWeakPtr<SWidget>& Owner, const FBangoYapDropPlace& Place, FBangoYapRowDragOp::EKind ForKind)
+bool SBangoYapDragRow::CanComeTo(const FBangoYapRowDragOp& Op, const TSharedPtr<SGraphNode>& Node, const FString& InNodeCommand)
 {
-	// The drag going on now, if it's of ForKind and from Owner's node.
-	const auto IsShown = [Owner, ForKind]()
+	if (!Node.IsValid())
+	{
+		return false;
+	}
+	const TSharedPtr<SGraphNode> SourceNode = Op.Node.Pin();
+	Op.bOverSourceNode = SourceNode == Node;
+	return Op.bOverSourceNode || (Op.bCanLeaveNode && !InNodeCommand.IsEmpty() && Op.NodeCommand == InNodeCommand);
+}
+
+TSharedRef<SWidget> SBangoYapDragRow::MakePlaceGap(const TWeakPtr<SWidget>& Owner, const FBangoYapDropPlace& InPlace, FBangoYapRowDragOp::EKind ForKind, const FString& InNodeCommand)
+{
+	// The drag going on now, if it's of ForKind and may come to Owner's node.
+	const auto IsShown = [Owner, ForKind, InNodeCommand]()
 	{
 		if (!FSlateApplication::Get().IsDragDropping())
 		{
@@ -237,16 +252,25 @@ TSharedRef<SWidget> SBangoYapDragRow::MakePlaceGap(const TWeakPtr<SWidget>& Owne
 		const TSharedPtr<FBangoYapRowDragOp> Op = StaticCastSharedPtr<FBangoYapRowDragOp>(Dragging);
 		const TSharedPtr<SWidget> Pinned = Owner.Pin();
 		const TSharedPtr<SGraphNode> Node = Pinned.IsValid() ? BangoYapGraphNodeAccess::FindOwningNode(Pinned) : nullptr;
-		return Op->Kind == ForKind && Node.IsValid() && Op->Node.Pin() == Node;
+		return Op->Kind == ForKind && CanComeTo(*Op, Node, InNodeCommand);
+	};
+	// The place, in Owner's node.
+	const auto GetGapPlace = [Owner, InPlace]()
+	{
+		FBangoYapDropPlace Place = InPlace;
+		const TSharedPtr<SWidget> Pinned = Owner.Pin();
+		Place.Node = Pinned.IsValid() ? BangoYapGraphNodeAccess::FindOwningNode(Pinned).Get() : nullptr;
+		return Place;
 	};
 
-	return MakeDropGap(IsShown, [Place]() { return Place; });
+	return MakeDropGap(IsShown, GetGapPlace);
 }
 
 FBangoYapDropPlace SBangoYapDragRow::GetPlace(const FBangoYapRowDragOp& Op, bool bAbove) const
 {
 	FBangoYapDropPlace Place;
 	Place.Kind = (uint8)Op.Kind;
+	Place.Node = BangoYapGraphNodeAccess::FindOwningNode(SharedThis(this)).Get();
 	if (Op.Kind == FBangoYapRowDragOp::EKind::Statement)
 	{
 		if (Kind == FBangoYapRowDragOp::EKind::Statement)
@@ -293,8 +317,7 @@ TSharedPtr<FBangoYapRowDragOp> SBangoYapDragRow::GetEventDrag(const FDragDropEve
 
 bool SBangoYapDragRow::IsThisNodes(const FBangoYapRowDragOp& Op) const
 {
-	const TSharedPtr<SGraphNode> Node = BangoYapGraphNodeAccess::FindOwningNode(SharedThis(this));
-	return Node.IsValid() && Op.Node.Pin() == Node;
+	return CanComeTo(Op, BangoYapGraphNodeAccess::FindOwningNode(SharedThis(this)), NodeCommand);
 }
 
 bool SBangoYapDragRow::ShowsGap(bool bAbove) const
@@ -372,6 +395,9 @@ FReply SBangoYapDragRow::OnDragDetected(const FGeometry& MyGeometry, const FPoin
 	const TSharedPtr<SWidget> Visual = MakeDragVisual ? TSharedPtr<SWidget>(MakeDragVisual()) : nullptr;
 	const TSharedRef<FBangoYapRowDragOp> Op = FBangoYapRowDragOp::New(Kind, Entry, Index, Node, DragLabel, Visual);
 	Op->Source = SharedThis(this);
+	Op->NodeCommand = NodeCommand;
+	Op->bCanLeaveNode = bCanLeaveNode && (bool)MoveToNode;
+	Op->MoveToNode = MoveToNode;
 	bDragging = true;
 	return FReply::Handled().BeginDragDrop(Op);
 }

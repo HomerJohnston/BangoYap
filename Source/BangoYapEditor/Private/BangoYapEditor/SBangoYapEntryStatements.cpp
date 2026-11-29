@@ -5,6 +5,7 @@
 #include "BangoYapFieldWriter.h"
 #include "BangoYapGraphNodeAccess.h"
 #include "BangoYapNodeFields.h"
+#include "EdGraph/EdGraphNode.h"
 #include "Editor.h"
 #include "Framework/Application/SlateApplication.h"
 #include "SBangoYapDragRow.h"
@@ -46,6 +47,7 @@ void SBangoYapEntryStatements::Construct(const FArguments& InArgs, const FBangoN
 	RemoveEntryStatement = Context.RemoveEntryStatement;
 	MoveEntryStatement = Context.MoveEntryStatement;
 	SetEntryStatementDisabled = Context.SetEntryStatementDisabled;
+	GraphNode = Context.GraphNode;
 
 	EntryDraws = Context.EntryDrawsStatements;
 	StatementCounts.SetNumZeroed(Context.EntryStatements.Num());
@@ -176,14 +178,8 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 	const float ControlsReach = SBangoYapDragRow::GripWidth + GripGap + ControlsWidth + ControlsGap + StatementIndent;
 	TSharedPtr<SOverlay> RowOverlay;
 
-	// The line, with a way to swap Say and SayM (the child-safe toggle): the new statement inserted after it, then it
-	// removed (and the new one disabled too, if it was).
-	FBangoYapLineData LineData = FBangoYapLineData::FromContext(Statement);
-	LineData.ReplaceStatement = [WeakThis, Index, bStatementDisabled](const FString& NewStatement, FString& OutError)
-	{
-		const TSharedPtr<SBangoYapEntryStatements> This = WeakThis.Pin();
-		return This.IsValid() && This->Replace(Index, NewStatement, bStatementDisabled, OutError);
-	};
+	// The line (its child-safe toggle replaces its whole text with SetNodeText, BangoScripts request 11).
+	const FBangoYapLineData LineData = FBangoYapLineData::FromContext(Statement);
 
 
 	const double FlashStart = FSlateApplication::Get().GetCurrentTime();
@@ -285,15 +281,23 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 		]
 	];
 
-	// Dragged (from its background) within its entry or into another drawn in its row; a line or option dropped on
-	// it goes above or below it.
+	// Dragged (from its background) within its entry, into another drawn in its row, or into another node of the
+	// same command (moved there by this node, wires, comment and block with it); a line or option dropped on it goes
+	// above or below it.
 	const TWeakPtr<SBangoYapEntryStatements> WeakDropTarget = SharedThis(this);
 	const int32 ThisEntry = Entry;
+	const TFunction<bool(int32, int32, UEdGraphNode*, int32, int32, FString&)> MoveToOtherNode = Context.MoveEntryStatementToNode;
 	return SNew(SBangoYapDragRow)
 		.Kind(FBangoYapRowDragOp::EKind::Statement)
 		.Entry(Entry)
 		.Index(Index)
 		.bLastInList(Index == StatementCounts[Entry] - 1)
+		.NodeCommand(bPrompt ? TEXT("Prompt") : TEXT("Speech"))
+		.bCanLeaveNode((bool)MoveToOtherNode)
+		.MoveToNode([MoveToOtherNode, ThisEntry, Index](UEdGraphNode* ToNode, int32 ToEntry, int32 ToIndex, FString& OutError)
+		{
+			return MoveToOtherNode && MoveToOtherNode(ThisEntry, Index, ToNode, ToEntry, ToIndex, OutError);
+		})
 		.DragLabel(bPrompt ? LOCTEXT("Drag_Option", "Move option") : LOCTEXT("Drag_Line", "Move line"))
 		.MakeDragVisual([LineData]() -> TSharedRef<SWidget>
 		{
@@ -309,15 +313,23 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 			{
 				return false;
 			}
-			// Not onto itself, nor where it already is.
-			const bool bSame = Op.Entry == ThisEntry && (Op.Index == Index || (bAbove && Op.Index == Index - 1) || (!bAbove && Op.Index == Index + 1));
+			// Not onto itself, nor where it already is (in the node it came from).
+			const bool bSame = Op.bOverSourceNode && Op.Entry == ThisEntry
+				&& (Op.Index == Index || (bAbove && Op.Index == Index - 1) || (!bAbove && Op.Index == Index + 1));
 			return !bSame;
 		})
 		.OnDrop([WeakDropTarget, Index](const FBangoYapRowDragOp& Op, bool bAbove)
 		{
 			if (const TSharedPtr<SBangoYapEntryStatements> This = WeakDropTarget.Pin())
 			{
-				This->DropStatement(Op.Entry, Op.Index, bAbove ? Index : Index + 1);
+				if (Op.bOverSourceNode)
+				{
+					This->DropStatement(Op.Entry, Op.Index, bAbove ? Index : Index + 1);
+				}
+				else
+				{
+					MoveFromOtherNode(This->GraphNode.Get(), This->Entry, bAbove ? Index : Index + 1, Op);
+				}
 			}
 		})
 		[
@@ -468,30 +480,14 @@ void SBangoYapEntryStatements::Move(int32 Index, int32 Delta)
 	}
 }
 
-bool SBangoYapEntryStatements::Replace(int32 Index, const FString& NewStatement, bool bDisabled, FString& OutError)
+void SBangoYapEntryStatements::MoveFromOtherNode(UEdGraphNode* ToNode, int32 ToEntry, int32 ToIndex, const FBangoYapRowDragOp& Op)
 {
-	if (!InsertEntryStatement || !RemoveEntryStatement)
+	if (!ToNode || !Op.MoveToNode)
 	{
-		OutError = TEXT("the line can't be changed here.");
-		return false;
+		return;
 	}
-	const TSharedRef<SWidget> Self = AsShared();
-	// One undoable change: the insert and the remove (each its own transaction) join this one.
-	const FScopedTransaction Transaction(NSLOCTEXT("BangoYapEditor", "ToggleChildSafe", "Toggle Child-Safe Text"));
-	if (!InsertEntryStatement(Entry, Index + 1, NewStatement, OutError))
-	{
-		return false;
-	}
-	if (!RemoveEntryStatement(Entry, Index, OutError))
-	{
-		return false; // both are there now: the old one couldn't be removed
-	}
-	if (bDisabled && SetEntryStatementDisabled)
-	{
-		FString Ignored;
-		SetEntryStatementDisabled(Entry, Index, true, Ignored);
-	}
-	return true;
+	FString Error;
+	Report(Op.MoveToNode(ToNode, ToEntry, ToIndex, Error), Error);
 }
 
 void SBangoYapEntryStatements::DropStatement(int32 FromEntry, int32 FromIndex, int32 ToIndex)

@@ -10,6 +10,7 @@
 #include "SBangoYapLineRow.h"
 #include "ScopedTransaction.h"
 #include "SBangoYapLineSettings.h"
+#include "EdGraph/EdGraphNode.h"
 #include "Editor.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Styling/AppStyle.h"
@@ -808,9 +809,12 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 	// handle, it's dropped above or below another entry (above the default only). A line or option goes into it
 	// through its lines' gaps; over its condition row or padding, first (top half) or last (bottom half), lighting the
 	// first line's gap above or the last one's below; anywhere over an empty entry, lighting the gap under its
-	// condition row.
+	// condition row. Entries, lines and options also go into another node of the same command (moved by the node they
+	// come from: BangoScripts request 12).
 	TFunction<void(int32, int32)> MoveEntry = Context.MoveEntry;
 	TFunction<bool(int32, int32, int32, int32, FString&)> MoveEntryStatement = Context.MoveEntryStatement;
+	const TFunction<bool(int32, UEdGraphNode*, int32, FString&)> MoveEntryToNode = Context.MoveEntryToNode;
+	const TWeakObjectPtr<UEdGraphNode> ThisNode = Context.GraphNode;
 	const int32 StatementCount = Context.EntryStatements.IsValidIndex(Entry) ? Context.EntryStatements[Entry].Num() : 0;
 
 	TSharedRef<SWidget> Content = Header;
@@ -831,7 +835,7 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 			.AutoHeight()
 			.Padding(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 2.0f, Bango::NodePins::EdgeInset, 2.0f)
 			[
-				SBangoYapDragRow::MakePlaceGap(Header, FirstLine, FBangoYapRowDragOp::EKind::Statement)
+				SBangoYapDragRow::MakePlaceGap(Header, FirstLine, FBangoYapRowDragOp::EKind::Statement, Context.CommandName)
 			];
 	}
 	else if (bInRow)
@@ -860,6 +864,12 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		.Kind(FBangoYapRowDragOp::EKind::Entry)
 		.Entry(Entry)
 		.StatementCount(StatementCount)
+		.NodeCommand(Context.CommandName)
+		.bCanLeaveNode(!bDefault && (bool)MoveEntryToNode)
+		.MoveToNode([MoveEntryToNode, Entry](UEdGraphNode* ToNode, int32 ToEntry, int32 /*ToIndex*/, FString& OutError)
+		{
+			return MoveEntryToNode && MoveEntryToNode(Entry, ToNode, ToEntry, OutError);
+		})
 		.bLastInList(Entry == Count - 1)
 		.ShowsDropPlace([Entry, bInRow, bDefault, LastMovable, StatementCount](const FBangoYapRowDragOp& Op, bool bAbove)
 		{
@@ -872,6 +882,10 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 			if (bDefault && !bAbove)
 			{
 				return false;
+			}
+			if (!Op.bOverSourceNode)
+			{
+				return true;
 			}
 			int32 To = bAbove ? Entry : Entry + 1;
 			if (Op.Entry < To)
@@ -896,12 +910,16 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 				{
 					return true;
 				}
-				const bool bAlreadyThere = Op.Entry == Entry && (bAbove ? Op.Index == 0 : Op.Index == StatementCount - 1);
+				const bool bAlreadyThere = Op.bOverSourceNode && Op.Entry == Entry && (bAbove ? Op.Index == 0 : Op.Index == StatementCount - 1);
 				return !bAlreadyThere;
 			}
 			if (bDefault && !bAbove)
 			{
 				return false; // nothing goes below the default
+			}
+			if (!Op.bOverSourceNode)
+			{
+				return true; // from another node: anywhere above the default
 			}
 			// Where it would end up, counted without it: not where it is now.
 			int32 To = bAbove ? Entry : Entry + 1;
@@ -911,8 +929,24 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 			}
 			return FMath::Min(To, LastMovable) != Op.Entry;
 		})
-		.OnDrop([Entry, LastMovable, MoveEntry, MoveEntryStatement, StatementCount](const FBangoYapRowDragOp& Op, bool bAbove)
+		.OnDrop([Entry, LastMovable, MoveEntry, MoveEntryStatement, ThisNode, StatementCount](const FBangoYapRowDragOp& Op, bool bAbove)
 		{
+			if (Op.Kind == FBangoYapRowDragOp::EKind::Statement && !Op.bOverSourceNode)
+			{
+				// A line or option from another node: first or last in this entry.
+				SBangoYapEntryStatements::MoveFromOtherNode(ThisNode.Get(), Entry, bAbove ? 0 : StatementCount, Op);
+				return;
+			}
+			if (!Op.bOverSourceNode)
+			{
+				// An entry from another node: here, above this entry or below it.
+				FString Error;
+				if (ThisNode.IsValid() && Op.MoveToNode && !Op.MoveToNode(ThisNode.Get(), bAbove ? Entry : Entry + 1, 0, Error) && !Error.IsEmpty())
+				{
+					FFieldWriter::ReportError(Error);
+				}
+				return;
+			}
 			if (Op.Kind == FBangoYapRowDragOp::EKind::Statement)
 			{
 				if (!MoveEntryStatement)

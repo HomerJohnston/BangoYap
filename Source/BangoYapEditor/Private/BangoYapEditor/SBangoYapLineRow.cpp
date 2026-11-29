@@ -54,6 +54,8 @@ FBangoYapLineData FBangoYapLineData::FromContext(const FBangoNodeDecoratorContex
 	Data.Layout = Layout;
 	Data.SetFieldValue = Context.SetFieldValue;
 	Data.NodeText = Context.NodeText;
+	// The child-safe toggle's: the node's (or the statement's) whole text replaced in one change (request 11).
+	Data.ReplaceStatement = Context.SetNodeText;
 	Data.TargetText = GetFieldText(Layout, TEXT("Target"));
 
 	Data.Target = ParseSpeakerTarget(Data.TargetText);
@@ -696,21 +698,42 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeMoodColumn()
 
 namespace BangoYapLineRowPrivate
 {
+	/** A text's child-safe copy: a literal copied with its key the child-safe one (none for one without a key); anything else as written. */
+	static FString MakeChildSafeCopy(const FTextValue& Value, const FString& AsWritten)
+	{
+		if (!Value.bPresent || !Value.bLiteral)
+		{
+			return AsWritten.IsEmpty() ? FString(TEXT("nil")) : AsWritten;
+		}
+		FBangoTextLiteral Literal = Value.Literal;
+		Literal.bInvariant = Value.Key.IsEmpty();
+		Literal.Key = Literal.bInvariant ? FString() : MakeChildSafeKey(Value.Key);
+		return Bango::MakeTextLiteral(Literal);
+	}
+
 	/**
-	 * The statement with Say turned into SayM (a child-safe text added after the text: a copy of it, its key the line
-	 * ID's child-safe key), or SayM into Say (its child-safe text taken out). False, with why, if it can't be done.
+	 * The statement with Say turned into SayM, or AddPrompt into AddPromptM (a child-safe text added after the text,
+	 * and a child-safe title after the title, if it has one: copies, keyed with the child-safe suffix), or back (taken
+	 * out). For SetNodeText (BangoScripts request 11), which keeps the comment, the wires and an option's block. False,
+	 * with why, if it can't be done.
 	 */
 	static bool MakeChildSafeSwap(const FBangoYapLineData& Data, FString& Out, FString& OutError)
 	{
 		const FString& Text = Data.NodeText;
-		const int32 TextIndex = FindField(Data.Layout, Data.bMature ? TEXT("MatureText") : TEXT("Text"));
-		if (TextIndex == INDEX_NONE || !Data.Layout.Fields[TextIndex].bPresent)
+		const FBangoNodeLayout& Layout = Data.Layout;
+		auto FieldAt = [&Layout](const TCHAR* Label) -> const FBangoNodeField*
+		{
+			const int32 FieldIndex = FindField(Layout, Label);
+			return FieldIndex != INDEX_NONE && Layout.Fields[FieldIndex].bPresent ? &Layout.Fields[FieldIndex] : nullptr;
+		};
+
+		const FBangoNodeField* TextField = FieldAt(Data.bMature ? TEXT("MatureText") : TEXT("Text"));
+		if (!TextField)
 		{
 			OutError = TEXT("the line has no text.");
 			return false;
 		}
-		const FBangoNodeField& TextField = Data.Layout.Fields[TextIndex];
-		if (TextField.Begin <= 0 || TextField.End > Text.Len())
+		if (TextField->Begin <= 0 || TextField->End > Text.Len())
 		{
 			OutError = TEXT("the line's text couldn't be found in it.");
 			return false;
@@ -718,7 +741,7 @@ namespace BangoYapLineRowPrivate
 
 		// The command's name: the word before the '(' that the text follows.
 		int32 Paren = INDEX_NONE;
-		for (int32 i = TextField.Begin - 1; i >= 0; --i)
+		for (int32 i = TextField->Begin - 1; i >= 0; --i)
 		{
 			if (Text[i] == TEXT('('))
 			{
@@ -742,30 +765,59 @@ namespace BangoYapLineRowPrivate
 			return false;
 		}
 
-		const FString Between = Text.Mid(NameEnd, TextField.End - NameEnd); // `(TEXT("XMS010", "..."))`'s start, up to the text's end
+		// The edits, made from the end back so each one's offsets still hold.
+		struct FEdit
+		{
+			int32 At;
+			int32 Remove;
+			FString Insert;
+		};
+		TArray<FEdit> Edits;
+		FString NewCommand;
+
 		if (!Data.bMature)
 		{
-			// The child-safe text starts as a copy of the text, keyed as BangoYap expects (the line ID's child-safe key).
-			FString ChildSafe = TextField.Text;
-			if (Data.Text.bLiteral)
+			NewCommand = Data.bPrompt ? TEXT("AddPromptM") : TEXT("SayM");
+			Edits.Add({ TextField->End, 0, TEXT(", ") + MakeChildSafeCopy(Data.Text, TextField->Text) });
+			if (Data.bPrompt)
 			{
-				FBangoTextLiteral Literal = Data.Text.Literal;
-				Literal.bInvariant = Data.Text.Key.IsEmpty();
-				Literal.Key = Literal.bInvariant ? FString() : MakeChildSafeKey(Data.Text.Key);
-				ChildSafe = Bango::MakeTextLiteral(Literal);
+				// After the title (if written), its child-safe copy (nil for nil).
+				if (const FBangoNodeField* TitleField = FieldAt(TEXT("TitleText")))
+				{
+					Edits.Add({ TitleField->End, 0, TEXT(", ") + MakeChildSafeCopy(Data.TitleText, TitleField->Text) });
+				}
 			}
-			Out = Text.Left(NameBegin) + TEXT("SayM") + Between + TEXT(", ") + ChildSafe + Text.Mid(TextField.End);
-			return true;
+		}
+		else
+		{
+			NewCommand = Data.bPrompt ? TEXT("AddPrompt") : TEXT("Say");
+			// From the text's end to the child-safe text's end: `, TEXT("XMS010_ChildSafe", "...")`.
+			const FBangoNodeField* ChildSafeField = FieldAt(TEXT("ChildSafeText"));
+			if (!ChildSafeField || ChildSafeField->Begin < TextField->End)
+			{
+				OutError = TEXT("its child-safe text couldn't be found.");
+				return false;
+			}
+			Edits.Add({ TextField->End, ChildSafeField->End - TextField->End, FString() });
+			if (Data.bPrompt)
+			{
+				// And from the title's end to the child-safe title's end.
+				const FBangoNodeField* TitleField = FieldAt(TEXT("MatureTitleText"));
+				const FBangoNodeField* ChildSafeTitleField = FieldAt(TEXT("ChildSafeTitleText"));
+				if (TitleField && ChildSafeTitleField && ChildSafeTitleField->Begin >= TitleField->End)
+				{
+					Edits.Add({ TitleField->End, ChildSafeTitleField->End - TitleField->End, FString() });
+				}
+			}
 		}
 
-		const int32 ChildSafeIndex = FindField(Data.Layout, TEXT("ChildSafeText"));
-		if (ChildSafeIndex == INDEX_NONE || !Data.Layout.Fields[ChildSafeIndex].bPresent || Data.Layout.Fields[ChildSafeIndex].Begin < TextField.End)
+		Edits.Sort([](const FEdit& A, const FEdit& B) { return A.At > B.At; });
+		Out = Text;
+		for (const FEdit& Edit : Edits)
 		{
-			OutError = TEXT("its child-safe text couldn't be found.");
-			return false;
+			Out = Out.Left(Edit.At) + Edit.Insert + Out.Mid(Edit.At + Edit.Remove);
 		}
-		// From the text's end to the child-safe text's end: `, TEXT("XMS010_ChildSafe", "...")`.
-		Out = Text.Left(NameBegin) + TEXT("Say") + Between + Text.Mid(Data.Layout.Fields[ChildSafeIndex].End);
+		Out = Out.Left(NameBegin) + NewCommand + Out.Mid(NameEnd);
 		return true;
 	}
 }
@@ -796,21 +848,26 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeChildSafeToggle()
 	const bool bComplete = Data.bMature && Data.Text.bPresent && Data.ChildSafeText.bPresent
 		&& !(Data.Text.bLiteral && Data.Text.Source.IsEmpty()) && !(Data.ChildSafeText.bLiteral && Data.ChildSafeText.Source.IsEmpty());
 	const FLinearColor IconColor = !Data.bMature ? BangoYapColor::LightGray.CopyWithNewOpacity(0.5f) : bComplete ? BangoYapColor::LightBlue : BangoYapColor::Red;
-	// An option can't be switched from here yet: replacing it would lose its block (BangoScripts request 11).
-	const bool bCanSwap = CanEdit() && (bool)Data.ReplaceStatement && !Data.bPrompt;
+	const bool bCanSwap = CanEdit() && (bool)Data.ReplaceStatement;
 
 	FText ToggleToolTip;
-	if (Data.bPrompt)
+	if (Data.bPrompt && bCanSwap)
 	{
 		ToggleToolTip = Data.bMature
-			? LOCTEXT("ChildSafe_PromptOn", "Has child-safe texts (AddPromptM): Shift shows them. Change the command to AddPrompt to take them out (an option can't be switched from here yet).")
-			: LOCTEXT("ChildSafe_PromptOff", "No child-safe texts (AddPrompt). Change the command to AddPromptM to add them (an option can't be switched from here yet).");
+			? LOCTEXT("ChildSafe_PromptOn", "Has child-safe texts (AddPromptM): Shift shows them. Click to take them out (AddPrompt).")
+			: LOCTEXT("ChildSafe_PromptOff", "No child-safe texts (AddPrompt). Click to add them (AddPromptM), starting as copies of the text and title.");
+	}
+	else if (Data.bPrompt)
+	{
+		ToggleToolTip = Data.bMature
+			? LOCTEXT("ChildSafe_PromptOnFixed", "Has child-safe texts (AddPromptM). Change the command to AddPrompt to take them out.")
+			: LOCTEXT("ChildSafe_PromptOffFixed", "No child-safe texts (AddPrompt). Change the command to AddPromptM to add them.");
 	}
 	else if (!bCanSwap)
 	{
 		ToggleToolTip = Data.bMature
-			? LOCTEXT("ChildSafe_OnFixed", "Has a child-safe text (SayM). Change the command to Say to take it out (a line on its own node can't be switched from here yet).")
-			: LOCTEXT("ChildSafe_OffFixed", "No child-safe text (Say). Change the command to SayM to add one (a line on its own node can't be switched from here yet).");
+			? LOCTEXT("ChildSafe_OnFixed", "Has a child-safe text (SayM). Change the command to Say to take it out.")
+			: LOCTEXT("ChildSafe_OffFixed", "No child-safe text (Say). Change the command to SayM to add one.");
 	}
 	else
 	{

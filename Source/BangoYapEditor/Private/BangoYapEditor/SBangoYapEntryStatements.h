@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "Widgets/SCompoundWidget.h"
 
+class UEdGraphNode;
+
 struct FBangoNodeDecoratorContext;
 
 /**
@@ -42,6 +44,13 @@ public:
 	 */
 	static TFunction<void()> MakeAppendAction(const FBangoNodeDecoratorContext& Context, int32 Entry);
 
+	/**
+	 * A line or option dragged from another node of the same command, dropped before ToIndex in entry ToEntry of
+	 * ToNode (this one): moved by its own node (MoveEntryStatementToNode), as one undoable change, its comment, block
+	 * and wires going with it.
+	 */
+	static void MoveFromOtherNode(UEdGraphNode* ToNode, int32 ToEntry, int32 ToIndex, const class FBangoYapRowDragOp& Op);
+
 	/** Must be made in MakeRowsArea (the statements' pins are placed there, at the rows' right ends: the node's edge). */
 	void Construct(const FArguments& InArgs, const FBangoNodeDecoratorContext& Context, int32 InEntry);
 
@@ -59,12 +68,6 @@ private:
 	void Remove(int32 Index);
 	/** A line or option dragged here (from this entry or another of the node's): dropped before ToIndex in this entry (counted with it still where it was). */
 	void DropStatement(int32 FromEntry, int32 FromIndex, int32 ToIndex);
-	/**
-	 * Statement Index replaced by NewStatement (a Say turned into a SayM, or back): inserted after it, then it removed.
-	 * One undoable change (both in one transaction); its comment doesn't come with it, until BangoScripts can replace
-	 * a statement's text in one go (request 11).
-	 */
-	bool Replace(int32 Index, const FString& NewStatement, bool bDisabled, FString& OutError);
 	void SetDisabled(int32 Index, bool bDisabled);
 	static void Report(bool bDone, const FString& Error);
 
@@ -82,4 +85,6 @@ private:
 	TFunction<bool(int32, int32, FString&)> RemoveEntryStatement;
 	TFunction<bool(int32, int32, int32, int32, FString&)> MoveEntryStatement;
 	TFunction<bool(int32, int32, bool, FString&)> SetEntryStatementDisabled;
+	/** The node it's in, for a line or option dragged here from another node. */
+	TWeakObjectPtr<UEdGraphNode> GraphNode;
 };

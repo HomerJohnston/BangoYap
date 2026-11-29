@@ -6,6 +6,7 @@
 
 class SGraphNode;
 class SBangoYapDragRow;
+class UEdGraphNode;
 
 /**
  * A place a dragged row could go: a line or option before Index in entry Entry (Statement), or an entry before entry
@@ -17,15 +18,17 @@ struct FBangoYapDropPlace
 	uint8 Kind = 0;
 	int32 Entry = INDEX_NONE;
 	int32 Index = 0;
+	/** The node it's in (a line can be dropped into another Speech node). */
+	const void* Node = nullptr;
 
 	bool IsSet() const { return Entry != INDEX_NONE; }
-	bool operator==(const FBangoYapDropPlace& Other) const { return Kind == Other.Kind && Entry == Other.Entry && Index == Other.Index; }
+	bool operator==(const FBangoYapDropPlace& Other) const { return Kind == Other.Kind && Entry == Other.Entry && Index == Other.Index && Node == Other.Node; }
 };
 
 /**
  * Dragging a row of a Speech's or Prompt's rows area: a line or option (a statement, within its entry or into another
- * entry drawn in its row) or a whole entry (to another place in the list, above the default). Only within the node it
- * came from.
+ * entry drawn in its row) or a whole entry (to another place in the list, above the default); either within the node
+ * it came from or into another node of the same command (BangoScripts request 12).
  */
 class FBangoYapRowDragOp : public FDragDropOperation
 {
@@ -43,7 +46,7 @@ public:
 	int32 Entry = 0;
 	/** The statement, in its entry (Statement only). */
 	int32 Index = 0;
-	/** The node it came from: dropping is only allowed on rows of the same node. */
+	/** The node it came from. */
 	TWeakPtr<SGraphNode> Node;
 	/** What the decorator under the pointer says ("Move line"). */
 	FText Label;
@@ -53,6 +56,23 @@ public:
 	float Zoom = 1.0f;
 	/** The row being dragged: a drop gap in its place until the drag ends. */
 	TWeakPtr<SBangoYapDragRow> Source;
+
+	/** The command of the node it came from (Speech, Prompt). */
+	FString NodeCommand;
+	/** Whether it can be dropped into another node of the same command. */
+	bool bCanLeaveNode = false;
+	/**
+	 * Moves it into another node, ToNode (the drop target's GraphNode): a statement to before ToIndex in entry
+	 * ToEntry, an entry to become entry ToEntry (ToIndex unused). One undoable change, wires and all (the source
+	 * node's MoveEntryStatementToNode or MoveEntryToNode). False, with why, if it's refused.
+	 */
+	TFunction<bool(UEdGraphNode* ToNode, int32 ToEntry, int32 ToIndex, FString& OutError)> MoveToNode;
+
+	/**
+	 * Set by the row it's over, for its CanDrop and OnDrop: whether that row is in the node it came from. Places in
+	 * another node are new places (Entry and Index count in that node).
+	 */
+	mutable bool bOverSourceNode = true;
 
 	/** Where it is now: dropping it there changes nothing. */
 	FBangoYapDropPlace GetSourcePlace() const;
@@ -77,6 +97,8 @@ public:
 class SBangoYapDragRow : public SCompoundWidget
 {
 public:
+	/** Moves the dragged row into another node (see FBangoYapRowDragOp::MoveToNode). */
+	using FMoveToNode = TFunction<bool(UEdGraphNode* ToNode, int32 ToEntry, int32 ToIndex, FString& OutError)>;
 	/** Whether a drag can be dropped above (or below) this row. */
 	using FCanDrop = TFunction<bool(const FBangoYapRowDragOp& Op, bool bAbove)>;
 	/** It's dropped: above this row (its top half) or below it. */
@@ -91,6 +113,7 @@ public:
 		, _Index(0)
 		, _StatementCount(0)
 		, _bLastInList(false)
+		, _bCanLeaveNode(false)
 	{}
 		SLATE_DEFAULT_SLOT(FArguments, Content)
 		/** Whether this row can be dragged (the default entry can't). */
@@ -108,6 +131,12 @@ public:
 		SLATE_ARGUMENT(bool, bLastInList)
 		/** Which places it shows gaps for (default: wherever CanDrop takes it). */
 		SLATE_ARGUMENT(FCanDrop, ShowsDropPlace)
+		/** The command of the node it's in (Speech, Prompt): a drag from another node of the same command may come here, if it can leave its node. */
+		SLATE_ARGUMENT(FString, NodeCommand)
+		/** Whether this row, dragged, can go into another node of its command. */
+		SLATE_ARGUMENT(bool, bCanLeaveNode)
+		/** Moves this row into another node (unbound: it can't leave its node). */
+		SLATE_ARGUMENT(FMoveToNode, MoveToNode)
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs);
@@ -129,7 +158,10 @@ public:
 	 * going, brighter while Place is the place picked. It takes no drops itself: the row it's in picks Place for the
 	 * pointer over it.
 	 */
-	static TSharedRef<SWidget> MakePlaceGap(const TWeakPtr<SWidget>& Owner, const FBangoYapDropPlace& Place, FBangoYapRowDragOp::EKind ForKind);
+	static TSharedRef<SWidget> MakePlaceGap(const TWeakPtr<SWidget>& Owner, const FBangoYapDropPlace& Place, FBangoYapRowDragOp::EKind ForKind, const FString& NodeCommand);
+
+	/** Whether Op can come to a row of NodeCommand's node Node: from that node, or from another of its command if it can leave its own. */
+	static bool CanComeTo(const FBangoYapRowDragOp& Op, const TSharedPtr<SGraphNode>& Node, const FString& NodeCommand);
 
 	/** No place is picked any more (the drag ended). */
 	static void ClearDropPlace() { PickedPlace = FBangoYapDropPlace(); }
@@ -158,7 +190,7 @@ private:
 	TSharedPtr<FBangoYapRowDragOp> GetActiveDrag() const;
 	/** The event's drag, if it's one of this node's rows. */
 	TSharedPtr<FBangoYapRowDragOp> GetEventDrag(const FDragDropEvent& DragDropEvent) const;
-	/** Whether Op came from a row of this row's node. */
+	/** Whether Op may come to this row (from its node, or another of its command if it can leave its own); sets Op.bOverSourceNode. */
 	bool IsThisNodes(const FBangoYapRowDragOp& Op) const;
 	/** Whether a gap shows above (or below) it now (for Op). */
 	bool ShowsGap(bool bAbove) const;
@@ -183,6 +215,9 @@ private:
 	FMakeVisual MakeDragVisual;
 	bool bLastInList = false;
 	FCanDrop ShowsDropPlace;
+	FString NodeCommand;
+	bool bCanLeaveNode = false;
+	FMoveToNode MoveToNode;
 
 	/** While it's dragged. */
 	bool bDragging = false;
