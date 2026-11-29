@@ -695,18 +695,6 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 			];
 		}
 	}
-	if (!bDefault && Context.MoveEntry)
-	{
-		TFunction<void(int32, int32)> MoveEntry = Context.MoveEntry;
-		Tools->AddSlot().AutoWidth().Padding(Tools->NumSlots() > 1 ? 2.0f : 0.0f, 0, 0, 0)
-		[
-			SBangoYapEntryStatements::MakeRowControl(TEXT("Icons.ChevronUp"), LOCTEXT("Entry_Up", "Move the entry up"), [MoveEntry, Entry]() { MoveEntry(Entry, -1); }, Entry > 0, 12.0f)
-		];
-		Tools->AddSlot().AutoWidth().Padding(Tools->NumSlots() > 1 ? 2.0f : 0.0f, 0, 0, 0)
-		[
-			SBangoYapEntryStatements::MakeRowControl(TEXT("Icons.ChevronDown"), LOCTEXT("Entry_Down", "Move the entry down"), [MoveEntry, Entry]() { MoveEntry(Entry, 1); }, Entry < LastMovable, 12.0f)
-		];
-	}
 	if (Context.SetEntryDisabled)
 	{
 		TFunction<void(int32, bool)> SetEntryDisabled = Context.SetEntryDisabled;
@@ -794,12 +782,13 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 				[
 					Tools
 				]
+				// The grab handle drawn as a line's: a dark bar as tall as the controls, the grip in its middle.
 				+ SHorizontalBox::Slot()
 				.AutoWidth()
-				.VAlign(VAlign_Center)
+				.VAlign(VAlign_Fill)
 				.Padding(bDefault ? 0.0f : GripGap, 0, 0, 0)
 				[
-					bDefault ? SNullWidget::NullWidget : SBangoYapDragRow::MakeGrip(WeakRow, LOCTEXT("Grip_Entry", "Drag to move the entry"))
+					bDefault ? SNullWidget::NullWidget : SBangoYapDragRow::MakeGrip(WeakRow, LOCTEXT("Grip_Entry", "Drag to move the entry"), /*bFullHeight*/ true)
 				]
 			]
 		];

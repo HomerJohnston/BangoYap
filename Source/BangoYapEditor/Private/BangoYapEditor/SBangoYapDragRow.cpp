@@ -160,7 +160,7 @@ void SBangoYapDragRow::Construct(const FArguments& InArgs)
 	Box->AddSlot()
 	.AutoHeight()
 	[
-		MakeDropGap([this]() { return ShowsGap(true); }, PlaceAbove)
+		MakeGapRow(MakeDropGap([this]() { return ShowsGap(true); }, PlaceAbove), InArgs._GapAbove)
 	];
 	Box->AddSlot()
 	.AutoHeight()
@@ -184,13 +184,30 @@ void SBangoYapDragRow::Construct(const FArguments& InArgs)
 		Box->AddSlot()
 		.AutoHeight()
 		[
-			MakeDropGap([this]() { return ShowsGap(false); }, PlaceBelow)
+			MakeGapRow(MakeDropGap([this]() { return ShowsGap(false); }, PlaceBelow), InArgs._GapBelow)
 		];
 	}
 	ChildSlot
 	[
 		Box
 	];
+}
+
+TSharedRef<SWidget> SBangoYapDragRow::MakeGapRow(TSharedRef<SWidget> DropGap, const TSharedPtr<SWidget>& Content)
+{
+	if (!Content.IsValid())
+	{
+		return DropGap;
+	}
+	return SNew(SOverlay)
+		+ SOverlay::Slot()
+		[
+			DropGap
+		]
+		+ SOverlay::Slot()
+		[
+			Content.ToSharedRef()
+		];
 }
 
 TSharedRef<SWidget> SBangoYapDragRow::MakeDropGap(TFunction<bool()> IsShown, TFunction<FBangoYapDropPlace()> GetGapPlace)

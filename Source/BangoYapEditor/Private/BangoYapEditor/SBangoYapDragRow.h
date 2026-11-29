@@ -137,6 +137,10 @@ public:
 		SLATE_ARGUMENT(bool, bCanLeaveNode)
 		/** Moves this row into another node (unbound: it can't leave its node). */
 		SLATE_ARGUMENT(FMoveToNode, MoveToNode)
+		/** Drawn in the gap row above it (RowGapSpace tall, over its drop gap): a statement's insert here. */
+		SLATE_ARGUMENT(TSharedPtr<SWidget>, GapAbove)
+		/** Drawn in the gap row below it (the last of a list only). */
+		SLATE_ARGUMENT(TSharedPtr<SWidget>, GapBelow)
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs);
@@ -201,6 +205,8 @@ private:
 	bool PickPlace(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent, FBangoYapDropPlace& OutPlace, bool& bOutAbove) const;
 	/** A drop gap in its kept space (RowGapSpace): drawn while IsShown, brighter while GetGapPlace is the place picked. */
 	static TSharedRef<SWidget> MakeDropGap(TFunction<bool()> IsShown, TFunction<FBangoYapDropPlace()> GetGapPlace);
+	/** A gap row: its drop gap, with Content (if any) over it. */
+	static TSharedRef<SWidget> MakeGapRow(TSharedRef<SWidget> DropGap, const TSharedPtr<SWidget>& Content);
 	/** The drop gap itself: Height tall (0: as tall as its slot, filling the dragged row's place); hidden, but keeping its size, while not shown. */
 	static TSharedRef<SWidget> MakeDropGapFill(TFunction<bool()> IsShown, TFunction<FBangoYapDropPlace()> GetGapPlace, float Height = 0.0f);
 

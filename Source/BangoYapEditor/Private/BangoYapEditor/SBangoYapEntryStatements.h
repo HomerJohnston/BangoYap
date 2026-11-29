@@ -11,9 +11,10 @@ struct FBangoNodeDecoratorContext;
  * The lines or options of one entry of a Speech or Prompt, drawn in the entry's row (Bango v0.143,
  * IBangoNodeDecorator::DrawsEntryStatements) rather than as nodes wired from its pin: each statement is an
  * SBangoYapLineRow, as its own node would be (it edits the line in place), with, on hover (or while the node is selected),
- * buttons hanging outside the node at its left (as Yap's fragment controls), in three rows: insert above | move up,
- * delete | disable, insert below | move down (moving goes into the entry before or after at the ends); an AddPrompt's output pin (to its
- * block) is at its right end, on the node's edge (Bango v0.144, MakePinWidget). A line (Say) or an option (AddPrompt) is added with the insert controls, or at the end with the + in the entry's condition row; a line's child-safe toggle (in its row) makes it a SayM.
+ * buttons hanging outside the node at its left (as Yap's fragment controls),: delete | disable, then the grab
+ * handle, as tall as the row (moving is by dragging). Between statements (and above the first, below the last) are gap
+ * rows, each with its own + (insert here) under the grab handles; an AddPrompt's output pin (to its
+ * block) is at its right end, on the node's edge (Bango v0.144, MakePinWidget). A line (Say) or an option (AddPrompt) is added with a gap row's +, or at the end with the + in the entry's condition row; a line's child-safe toggle (in its row) makes it a SayM.
  *
  * A disabled statement is faded; a statement's comment is its tooltip; an error gives it a red outline (the error's
  * in the tooltip). While the debugger follows a copy of the script at one of them, it has Yap's fragment highlight; a
@@ -34,9 +35,9 @@ public:
 
 	/**
 	 * One of the buttons that hang outside a row, left of the node (as Yap's fragment controls): Yap's dark button,
-	 * the icon IconSize square.
+	 * the icon IconSize square, in ContentPadding.
 	 */
-	static TSharedRef<SWidget> MakeRowControl(const FName& Icon, const FText& ToolTipText, TFunction<void()> OnClicked, bool bEnabled, float IconSize);
+	static TSharedRef<SWidget> MakeRowControl(const FName& Icon, const FText& ToolTipText, TFunction<void()> OnClicked, bool bEnabled, float IconSize, const FMargin& ContentPadding = FMargin(3.0f));
 
 	/**
 	 * What the + in an entry's condition row does: adds a line (Say) or, in a Prompt, an option (AddPrompt) at the end
@@ -56,6 +57,10 @@ public:
 
 private:
 	TSharedRef<SWidget> MakeStatement(const FBangoNodeDecoratorContext& Context, int32 Index);
+	/** A gap row's insert here: a + that inserts a statement before At (in the gap above statement At, or below the last). */
+	TSharedRef<SWidget> MakeInsertHere(int32 At);
+	/** The gap rows' + height (it overhangs the gap evenly, taking no room). */
+	static constexpr float InsertButtonHeight = 12.0f;
 
 	/** A new statement's text: a new line ID, said by the speaker of the line before it (or of any line in the node). */
 	FString MakeNewStatement(const TCHAR* Command, int32 Index) const;
@@ -64,7 +69,6 @@ private:
 	/** The speaker to give a statement added to entry Entry: its last line's, else the nearest entry's. */
 	static FString FindNewTarget(const FBangoNodeDecoratorContext& Context, int32 Entry);
 	void Insert(const TCHAR* Command, int32 Index);
-	void Move(int32 Index, int32 Delta);
 	void Remove(int32 Index);
 	/** A line or option dragged here (from this entry or another of the node's): dropped before ToIndex in this entry (counted with it still where it was). */
 	void DropStatement(int32 FromEntry, int32 FromIndex, int32 ToIndex);
