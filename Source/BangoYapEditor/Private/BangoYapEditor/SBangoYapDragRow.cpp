@@ -6,7 +6,9 @@
 #include "SGraphNode.h"
 #include "Styling/AppStyle.h"
 #include "Styling/CoreStyle.h"
+#include "Widgets/Images/SImage.h"
 #include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
 #include "Widgets/Text/STextBlock.h"
 
 TSharedRef<FBangoYapRowDragOp> FBangoYapRowDragOp::New(EKind InKind, int32 InEntry, int32 InIndex, const TSharedPtr<SGraphNode>& InNode, const FText& InLabel)
@@ -17,6 +19,8 @@ TSharedRef<FBangoYapRowDragOp> FBangoYapRowDragOp::New(EKind InKind, int32 InEnt
 	Op->Index = InIndex;
 	Op->Node = InNode;
 	Op->Label = InLabel;
+	// A closed hand while it's dragged (an open one over the grab handles).
+	Op->MouseCursor = EMouseCursor::GrabHandClosed;
 	Op->Construct();
 	return Op;
 }
@@ -30,6 +34,43 @@ TSharedPtr<SWidget> FBangoYapRowDragOp::GetDefaultDecorator() const
 			SNew(STextBlock)
 			.Text(Label)
 			.Font(FCoreStyle::GetDefaultFontStyle("Regular", 9))
+		];
+}
+
+TSharedRef<SWidget> SBangoYapDragRow::MakeGrip(const TWeakPtr<SWidget>& Owner, const FText& ToolTipText, bool bFullHeight)
+{
+	TSharedRef<SWidget> Grip = SNew(SImage)
+		.Image(FAppStyle::GetBrush("Icons.DragHandle"))
+		.DesiredSizeOverride(FVector2D(16, 16))
+		.ColorAndOpacity(BangoYapColor::LightGray);
+
+	if (bFullHeight)
+	{
+		// A bar the controls' height, in their dark grey (Yap's control buttons'), the grip in its middle.
+		Grip = SNew(SBorder)
+			.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
+			.BorderBackgroundColor(BangoYapColor::DarkGray)
+			.HAlign(HAlign_Center)
+			.VAlign(VAlign_Center)
+			.Padding(0)
+			[
+				Grip
+			];
+	}
+
+	return SNew(SBox)
+		.WidthOverride(GripWidth)
+		.HAlign(bFullHeight ? HAlign_Fill : HAlign_Center)
+		.VAlign(bFullHeight ? VAlign_Fill : VAlign_Center)
+		.Cursor(EMouseCursor::GrabHand)
+		.ToolTipText(ToolTipText)
+		.Visibility_Lambda([Owner]()
+		{
+			const TSharedPtr<SWidget> Pinned = Owner.Pin();
+			return Pinned.IsValid() && BangoYapGraphNodeAccess::IsOwningNodeSelected(Pinned) ? EVisibility::Visible : EVisibility::Hidden;
+		})
+		[
+			Grip
 		];
 }
 

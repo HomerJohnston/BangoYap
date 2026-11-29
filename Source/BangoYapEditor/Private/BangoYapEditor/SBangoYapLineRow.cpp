@@ -317,16 +317,6 @@ void SBangoYapLineRow::Construct(const FArguments& InArgs)
 			SNew(SVerticalBox)
 			+ SVerticalBox::Slot()
 			.AutoHeight()
-			.Padding(0, 0, 0, 3)
-			[
-				SNew(SBangoYapDetailSwitch)
-				.HighDetail()
-				[
-					MakeUpperBar()
-				]
-			]
-			+ SVerticalBox::Slot()
-			.AutoHeight()
 			[
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot()
@@ -893,30 +883,6 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeMoodMenu()
 
 // ------------------------------------------------------------------------------------------------ Upper bar
 
-TSharedRef<SWidget> SBangoYapLineRow::MakeUpperBar()
-{
-	// As Yap's CreateUpperFragmentBar: a 20 px bar over the line, the time summary at its right. (The progression
-	// toggles are on the text box's top-right corner; Yap's activation counter and conditions have no BangoYap command
-	// yet; the line ID is on the text box.)
-	return SNew(SBox)
-		.HeightOverride(20)
-		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot()
-			.FillWidth(1.0f)
-			[
-				SNew(SSpacer)
-			]
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.VAlign(VAlign_Center)
-			.Padding(0, 0, 4, 0)
-			[
-				MakeTimeSummary()
-			]
-		];
-}
-
 TSharedRef<SWidget> SBangoYapLineRow::MakeProgression()
 {
 	return SNew(SBangoYapProgressionSettings)
@@ -927,86 +893,6 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeProgression()
 		{
 			SetFields({ { GetSettingLabel(Setting), MakeSettingScript(Setting, Value) } });
 		});
-}
-
-TSharedRef<SWidget> SBangoYapLineRow::MakeTimeSummary()
-{
-	const bool bTimeMode = !Data.TimeMode.IsDefault();
-	if (!bTimeMode && !Data.Padding.bSet)
-	{
-		return SNullWidget::NullWidget;
-	}
-
-	const int32 Mode = Data.TimeMode.Kind == FSettingValue::EKind::Value ? Data.TimeMode.Value : 0;
-	const bool bManual = Mode == 3;
-
-	// What it says: the seconds for manual time, the padding otherwise ("+0.5 s"), or what's written.
-	FString Label;
-	if (Data.TimeMode.Kind == FSettingValue::EKind::Expression)
-	{
-		Label = Data.TimeMode.Text;
-	}
-	if (Data.Padding.bSet)
-	{
-		const FString Seconds = Data.Padding.bExpression ? Data.Padding.Text : MakeSecondsScript(Data.Padding.Value) + TEXT(" s");
-		const FString Part = bManual || Data.Padding.bExpression || Data.Padding.Value < 0.0f ? Seconds : TEXT("+") + Seconds;
-		Label = Label.IsEmpty() ? Part : Label + TEXT("  ") + Part;
-	}
-
-	FText SummaryToolTip = bTimeMode
-		? FText::Format(LOCTEXT("TimeSummary_Mode", "{0}"), Mode ? GetTimeModeLabel(Mode) : FText::FromString(Data.TimeMode.Text))
-		: LOCTEXT("TimeSummary_DefaultMode", "Use Default Time");
-	if (Data.Padding.bSet && !bManual)
-	{
-		SummaryToolTip = FText::Format(LOCTEXT("TimeSummary_Padding", "{0}, padding {1}"), SummaryToolTip, FText::FromString(Data.Padding.Text));
-	}
-	if (CanEdit())
-	{
-		SummaryToolTip = FText::Format(LOCTEXT("TimeSummary_Edit", "{0}\nClick to change"), SummaryToolTip);
-	}
-
-	const FLinearColor Color = bTimeMode ? (Mode ? GetTimeModeColor(Mode) : BangoYapColor::LightYellow) : BangoYapColor::LightGray;
-
-	TSharedRef<SWidget> Content = SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot()
-		.AutoWidth()
-		.VAlign(VAlign_Center)
-		[
-			SNew(SImage)
-			.Visibility(bTimeMode ? EVisibility::Visible : EVisibility::Collapsed)
-			.DesiredSizeOverride(FVector2D(14, 14))
-			.Image(GetTimeModeBrush(Mode))
-			.ColorAndOpacity(Color)
-		]
-		+ SHorizontalBox::Slot()
-		.AutoWidth()
-		.VAlign(VAlign_Center)
-		.Padding(bTimeMode ? 3 : 0, 0, 0, 0)
-		[
-			SNew(STextBlock)
-			.Visibility(Label.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible)
-			.Text(FText::FromString(Label))
-			.Font(FCoreStyle::GetDefaultFontStyle("Normal", 8))
-			.ColorAndOpacity(Data.Padding.bExpression ? BangoYapColor::LightYellow : BangoYapColor::LightGray)
-		];
-
-	return SNew(SButton)
-		.Cursor(EMouseCursor::Default)
-		.ButtonStyle(FAppStyle::Get(), "HoverHintOnly")
-		.ContentPadding(FMargin(2, 0))
-		.IsEnabled(CanEdit())
-		.ToolTipText(SummaryToolTip)
-		.OnClicked_Lambda([this]()
-		{
-			if (TextCombo.IsValid())
-			{
-				TextCombo->SetIsOpen(true);
-			}
-			return FReply::Handled();
-		})
-		[
-			Content
-		];
 }
 
 // ------------------------------------------------------------------------------------------------ Time bar

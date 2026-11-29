@@ -69,6 +69,17 @@ public:
 
 	void Construct(const FArguments& InArgs);
 
+	/** A grab handle's width (Icons.DragHandle, 16 px). */
+	static constexpr float GripWidth = 14.0f;
+
+	/**
+	 * A grab handle for a row, to go in its controls outside the node: shown while the node Owner is in is selected
+	 * (it keeps its room otherwise). It takes no clicks itself, so pressing it starts the row's drag; the pointer is a
+	 * grabbing hand over it. bFullHeight: a dark bar as tall as its slot (put it in a slot that fills the height), the
+	 * grip in its middle; otherwise just the grip.
+	 */
+	static TSharedRef<SWidget> MakeGrip(const TWeakPtr<SWidget>& Owner, const FText& ToolTipText, bool bFullHeight = false);
+
 	virtual FReply OnMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
 	virtual FReply OnDragDetected(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
 	virtual void OnDragEnter(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent) override;

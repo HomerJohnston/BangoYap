@@ -708,7 +708,10 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 	{
 		// Each control: a 12 px icon in 3 px of padding, with 2 px between them.
 		const int32 ControlCount = Tools->NumSlots();
-		const float ControlsWidth = ControlCount * 18.0f + FMath::Max(0, ControlCount - 1) * 2.0f;
+		// And a grab handle right of them, while the node is selected (not for the default, which stays last).
+		constexpr float GripGap = 2.0f;
+		const float GripRoom = bDefault ? 0.0f : SBangoYapDragRow::GripWidth + GripGap;
+		const float ControlsWidth = GripRoom + ControlCount * 18.0f + FMath::Max(0, ControlCount - 1) * 2.0f;
 		// The controls 2 px nearer the node than the gap alone puts them, in a holder 4 px wider than them each side
 		// (reaching 4 px into the row), so the pointer stays over the row or the holder all the way across. Not taller
 		// than them: the condition row is about as tall as they are, and a taller holder would squash them.
@@ -735,7 +738,19 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 				return bShown && !bPlaying ? EVisibility::Visible : EVisibility::Collapsed;
 			})
 			[
-				Tools
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				[
+					Tools
+				]
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				.Padding(bDefault ? 0.0f : GripGap, 0, 0, 0)
+				[
+					bDefault ? SNullWidget::NullWidget : SBangoYapDragRow::MakeGrip(WeakRow, LOCTEXT("Grip_Entry", "Drag to move the entry"))
+				]
 			]
 		];
 	}

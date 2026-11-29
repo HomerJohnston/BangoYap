@@ -117,9 +117,8 @@ private:
  * opens the mood menu, and the text box opens the text editor (text, line ID, child-safe text, title text). The node
  * leaves out the fields the row covers (RowCoversField), but keeps any written as an expression the row can't edit.
  *
- * Stage 3: the progression toggles (interruptible, advance) over the text box's top-right corner; above the row,
- * Yap's upper bar, with a summary of the line's time settings at its right when they aren't the default (clicking it opens the text editor, which edits
- * them as Yap's editor does).
+ * Stage 3: the progression toggles (interruptible, advance) over the text box's top-right corner (the time settings
+ * are in the text editor, as in Yap's, and shown by the time bar).
  *
  * Stage 4: under the row, Yap's time bar (SBangoYapTimeBar): the line's speech time and padding to scale, worked out
  * as YapBase will (BangoYapLineTiming), with a handle to drag the padding, and a marker while it plays in the editor.
@@ -160,8 +159,6 @@ private:
 	TSharedRef<SWidget> MakeTitleText();
 	TSharedRef<SWidget> MakeDirectedAt();
 	TSharedRef<SWidget> MakeLineIDTag();
-	TSharedRef<SWidget> MakeUpperBar();
-	TSharedRef<SWidget> MakeTimeSummary();
 	TSharedRef<SWidget> MakeTimeBar();
 
 	/** The timing shown (the child-safe one while Shift shows a SayM's child-safe text). */

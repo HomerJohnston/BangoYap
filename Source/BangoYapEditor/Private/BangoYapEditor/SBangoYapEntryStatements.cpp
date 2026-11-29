@@ -171,7 +171,9 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 	// From the controls to the statement: the gap outside the node, then the statement's indent inside it. Covered by
 	// the controls' holder, so the pointer can cross it without the controls going.
 	const float ControlsWidth = ButtonSize * 2.0f + ButtonGap;
-	const float ControlsReach = ControlsWidth + ControlsGap + StatementIndent;
+	// A grab handle right of the controls (the whole right side, their full height), while the node is selected.
+	constexpr float GripGap = 2.0f;
+	const float ControlsReach = SBangoYapDragRow::GripWidth + GripGap + ControlsWidth + ControlsGap + StatementIndent;
 	TSharedPtr<SOverlay> RowOverlay;
 
 	// The line, with a way to swap Say and SayM (the child-safe toggle): the new statement inserted after it, then it
@@ -263,10 +265,22 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 			return bShown && !bPlaying ? EVisibility::Visible : EVisibility::Collapsed;
 		})
 		[
-			SNew(SBox)
-			.WidthOverride(ControlsWidth)
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
 			[
-				Tools
+				SNew(SBox)
+				.WidthOverride(ControlsWidth)
+				[
+					Tools
+				]
+			]
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			.VAlign(VAlign_Fill)
+			.Padding(GripGap, 0, 0, 0)
+			[
+				SBangoYapDragRow::MakeGrip(WeakRow, bPrompt ? LOCTEXT("Grip_Option", "Drag to move the option") : LOCTEXT("Grip_Line", "Drag to move the line"), /*bFullHeight*/ true)
 			]
 		]
 	];
