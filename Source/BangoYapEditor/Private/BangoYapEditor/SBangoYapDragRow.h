@@ -8,6 +8,21 @@ class SGraphNode;
 class SBangoYapDragRow;
 
 /**
+ * A place a dragged row could go: a line or option before Index in entry Entry (Statement), or an entry before entry
+ * Entry (Entry; Index unused). Two rows' gaps that stand for the same place have the same key (the gap below line 2 is
+ * the gap above line 3), so the place the pointer picks lights up whichever row's gap shows it.
+ */
+struct FBangoYapDropPlace
+{
+	uint8 Kind = 0;
+	int32 Entry = INDEX_NONE;
+	int32 Index = 0;
+
+	bool IsSet() const { return Entry != INDEX_NONE; }
+	bool operator==(const FBangoYapDropPlace& Other) const { return Kind == Other.Kind && Entry == Other.Entry && Index == Other.Index; }
+};
+
+/**
  * Dragging a row of a Speech's or Prompt's rows area: a line or option (a statement, within its entry or into another
  * entry drawn in its row) or a whole entry (to another place in the list, above the default). Only within the node it
  * came from.
@@ -36,8 +51,11 @@ public:
 	TSharedPtr<SWidget> Visual;
 	/** The graph's zoom when the drag began, so the copy is the size of the row it came from. */
 	float Zoom = 1.0f;
-	/** The row being dragged: a 12 px gap in its place until the drag ends. */
+	/** The row being dragged: a drop gap in its place until the drag ends. */
 	TWeakPtr<SBangoYapDragRow> Source;
+
+	/** Where it is now: dropping it there changes nothing. */
+	FBangoYapDropPlace GetSourcePlace() const;
 
 	static TSharedRef<FBangoYapRowDragOp> New(EKind InKind, int32 InEntry, int32 InIndex, const TSharedPtr<SGraphNode>& InNode, const FText& InLabel,
 		const TSharedPtr<SWidget>& InVisual = nullptr);
@@ -48,14 +66,18 @@ public:
 };
 
 /**
- * A row that can be dragged (from any part of it that doesn't take the click itself: its background, the gaps between
- * its parts) and dropped on: while a row of the same node is dragged over it, a line at its top or bottom half shows
- * where it would go. A click on it selects the node.
+ * A row that can be dragged (from any part of it that doesn't take the click itself, or its grab handle) and dropped
+ * on. While a drag of its node's rows is going:
+ * - the dragged row is a drop gap in its place (dropping there changes nothing);
+ * - every other place it could go shows a drop gap (each row shows the one above it, and the last row of a list the
+ *   one below it too, so a place between two rows shows once);
+ * - the place the pointer picks (the top or bottom half of the row it's over) has its gap brighter. Nothing moves.
+ * A click on it selects the node.
  */
 class SBangoYapDragRow : public SCompoundWidget
 {
 public:
-	/** Whether a drag can be dropped on this row. */
+	/** Whether a drag can be dropped above (or below) this row. */
 	using FCanDrop = TFunction<bool(const FBangoYapRowDragOp& Op, bool bAbove)>;
 	/** It's dropped: above this row (its top half) or below it. */
 	using FOnDrop = TFunction<void(const FBangoYapRowDragOp& Op, bool bAbove)>;
@@ -67,6 +89,8 @@ public:
 		, _Kind(FBangoYapRowDragOp::EKind::Statement)
 		, _Entry(0)
 		, _Index(0)
+		, _StatementCount(0)
+		, _bLastInList(false)
 	{}
 		SLATE_DEFAULT_SLOT(FArguments, Content)
 		/** Whether this row can be dragged (the default entry can't). */
@@ -74,19 +98,28 @@ public:
 		SLATE_ARGUMENT(FBangoYapRowDragOp::EKind, Kind)
 		SLATE_ARGUMENT(int32, Entry)
 		SLATE_ARGUMENT(int32, Index)
+		/** An entry's row: how many lines it holds (a line dropped on its bottom half goes after them). */
+		SLATE_ARGUMENT(int32, StatementCount)
 		SLATE_ARGUMENT(FText, DragLabel)
 		SLATE_ARGUMENT(FCanDrop, CanDrop)
 		SLATE_ARGUMENT(FOnDrop, OnDrop)
 		SLATE_ARGUMENT(FMakeVisual, MakeDragVisual)
+		/** The last row of its list: it shows the place below it too. */
+		SLATE_ARGUMENT(bool, bLastInList)
+		/** Which places it shows gaps for (default: wherever CanDrop takes it). */
+		SLATE_ARGUMENT(FCanDrop, ShowsDropPlace)
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs);
 
-	/** While it's dragged, the row is a gap this tall. */
-	static constexpr float DraggedGapHeight = 32.0f;
+	/** A drop gap's height. */
+	static constexpr float DropGapHeight = 8.0f;
 
-	/** Whether it's being dragged (its place is a gap). */
+	/** Whether it's being dragged (its place is a drop gap). */
 	void SetDragging(bool bInDragging) { bDragging = bInDragging; }
+
+	/** No place is picked any more (the drag ended). */
+	static void ClearDropPlace() { PickedPlace = FBangoYapDropPlace(); }
 
 	/** A grab handle's width (Icons.DragHandle, 16 px). */
 	static constexpr float GripWidth = 14.0f;
@@ -101,35 +134,44 @@ public:
 
 	virtual FReply OnMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
 	virtual FReply OnDragDetected(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
-	virtual void OnDragEnter(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent) override;
 	virtual FReply OnDragOver(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent) override;
 	virtual void OnDragLeave(const FDragDropEvent& DragDropEvent) override;
 	virtual FReply OnDrop(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent) override;
-	virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
-		FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override;
 
 private:
-	/** The drag over this row, if it can be dropped here; sets bDropAbove. */
-	TSharedPtr<FBangoYapRowDragOp> FindDroppable(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent);
+	/** The place above (or below) this row, for this drag. */
+	FBangoYapDropPlace GetPlace(const FBangoYapRowDragOp& Op, bool bAbove) const;
+	/** The drag going on now, if it's one of this node's rows (for drawing: Slate ends the drag before it sends the drop, so the drop's own handlers use the event's drag, with IsThisNodes). */
+	TSharedPtr<FBangoYapRowDragOp> GetActiveDrag() const;
+	/** The event's drag, if it's one of this node's rows. */
+	TSharedPtr<FBangoYapRowDragOp> GetEventDrag(const FDragDropEvent& DragDropEvent) const;
+	/** Whether Op came from a row of this row's node. */
+	bool IsThisNodes(const FBangoYapRowDragOp& Op) const;
+	/** Whether a gap shows above (or below) it now (for Op). */
+	bool ShowsGap(bool bAbove) const;
+	bool ShowsGapFor(const FBangoYapRowDragOp& Op, bool bAbove) const;
+	/** Whether this row stops a drag over it going on to the row around it: a row stops drags of its own kind (a line's row every line drag), even where it takes none, so a line next to the dragged one doesn't hand it to its entry. */
+	bool StopsDrag(const FDragDropEvent& DragDropEvent) const;
+	/** Whether a drop above (or below) it, under the pointer, picks a place: its own (it's the dragged row), or one it takes. */
+	bool PickPlace(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent, FBangoYapDropPlace& OutPlace, bool& bOutAbove) const;
+	/** A drop gap: shown while IsShown, brighter while GetGapPlace is the place picked. */
+	TSharedRef<SWidget> MakeDropGap(TFunction<bool()> IsShown, TFunction<FBangoYapDropPlace()> GetGapPlace);
 
 	bool bCanDrag = true;
 	FBangoYapRowDragOp::EKind Kind = FBangoYapRowDragOp::EKind::Statement;
 	int32 Entry = 0;
 	int32 Index = 0;
+	int32 StatementCount = 0;
 	FText DragLabel;
 	FCanDrop CanDrop;
 	FOnDrop OnDropped;
 	FMakeVisual MakeDragVisual;
+	bool bLastInList = false;
+	FCanDrop ShowsDropPlace;
 
-	/** Where the line is drawn, while it's the drop target. */
-	bool bDropAbove = false;
 	/** While it's dragged. */
 	bool bDragging = false;
 
-	/**
-	 * The row a drop would go to now: the innermost under the pointer that takes it (an entry's lines take their own
-	 * drops; a drag they don't take goes on to their entry). One at a time, so only it draws its line.
-	 */
-	static TWeakPtr<SBangoYapDragRow> DropTarget;
-	bool IsDropTarget() const { return DropTarget.Pin().Get() == this; }
+	/** The place the pointer picks now (its gap is brighter); unset when it's over no place. */
+	static FBangoYapDropPlace PickedPlace;
 };

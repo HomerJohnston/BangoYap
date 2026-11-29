@@ -804,9 +804,10 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		];
 	}
 
-	// The whole entry (its condition row and its lines) is one drag row: dragged from its badge or background, it's
-	// dropped above or below another entry (above the default only). A line or option dropped on it, but not on one
-	// of its lines (they take their own), goes first in it from its top half, last from its bottom half.
+	// The whole entry (its condition row and its lines) is one drag row: dragged from its badge, background or grab
+	// handle, it's dropped above or below another entry (above the default only). A line or option goes into it
+	// through its lines' gaps; over its condition row or padding, first (top half) or last (bottom half), lighting the
+	// first line's gap above or the last one's below; into an empty entry, through the gap above it.
 	TFunction<void(int32, int32)> MoveEntry = Context.MoveEntry;
 	TFunction<bool(int32, int32, int32, int32, FString&)> MoveEntryStatement = Context.MoveEntryStatement;
 	const int32 StatementCount = Context.EntryStatements.IsValidIndex(Entry) ? Context.EntryStatements[Entry].Num() : 0;
@@ -837,17 +838,39 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		.bCanDrag(!bDefault && (bool)MoveEntry)
 		.Kind(FBangoYapRowDragOp::EKind::Entry)
 		.Entry(Entry)
+		.StatementCount(StatementCount)
+		.bLastInList(Entry == Count - 1)
+		.ShowsDropPlace([Entry, bInRow, bDefault, LastMovable, StatementCount](const FBangoYapRowDragOp& Op, bool bAbove)
+		{
+			// A line or option: the places shown are its lines' own, so an entry shows one only when it has none.
+			if (Op.Kind == FBangoYapRowDragOp::EKind::Statement)
+			{
+				return bInRow && StatementCount == 0 && bAbove;
+			}
+			// An entry: as CanDrop.
+			if (bDefault && !bAbove)
+			{
+				return false;
+			}
+			int32 To = bAbove ? Entry : Entry + 1;
+			if (Op.Entry < To)
+			{
+				--To;
+			}
+			return FMath::Min(To, LastMovable) != Op.Entry;
+		})
 		.DragLabel(FText::Format(LOCTEXT("Drag_Entry", "Move entry {0}"), FText::AsNumber(Entry + 1)))
 		.MakeDragVisual(bDefault ? nullptr : MakeDragVisual(Context, Entry))
 		.CanDrop([Entry, bInRow, bDefault, LastMovable, StatementCount](const FBangoYapRowDragOp& Op, bool bAbove)
 		{
 			if (Op.Kind == FBangoYapRowDragOp::EKind::Statement)
 			{
-				if (!bInRow)
+				// Over its condition row or padding (its lines take their own): first in it from its top half, last
+				// from its bottom half; an empty entry, through the gap above it. Not where it already is.
+				if (!bInRow || (StatementCount == 0 && !bAbove))
 				{
 					return false;
 				}
-				// Not where it already is (first or last of this entry).
 				const bool bAlreadyThere = Op.Entry == Entry && (bAbove ? Op.Index == 0 : Op.Index == StatementCount - 1);
 				return !bAlreadyThere;
 			}

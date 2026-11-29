@@ -293,6 +293,7 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 		.Kind(FBangoYapRowDragOp::EKind::Statement)
 		.Entry(Entry)
 		.Index(Index)
+		.bLastInList(Index == StatementCounts[Entry] - 1)
 		.DragLabel(bPrompt ? LOCTEXT("Drag_Option", "Move option") : LOCTEXT("Drag_Line", "Move line"))
 		.MakeDragVisual([LineData]() -> TSharedRef<SWidget>
 		{
