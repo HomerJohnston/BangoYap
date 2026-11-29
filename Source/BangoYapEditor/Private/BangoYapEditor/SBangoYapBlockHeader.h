@@ -134,4 +134,7 @@ public:
 
 	/** The badge and condition alone. */
 	static TSharedRef<SWidget> Make(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
+
+	/** What's shown under the pointer while entry Entry is dragged: its badge and condition (as text), and its lines. */
+	static TFunction<TSharedRef<SWidget>()> MakeDragVisual(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
 };

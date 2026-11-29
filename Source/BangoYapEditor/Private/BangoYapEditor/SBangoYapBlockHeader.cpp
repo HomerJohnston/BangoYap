@@ -7,6 +7,7 @@
 #include "BangoYapGraphNodeAccess.h"
 #include "SBangoYapDragRow.h"
 #include "SBangoYapEntryStatements.h"
+#include "SBangoYapLineRow.h"
 #include "ScopedTransaction.h"
 #include "SBangoYapLineSettings.h"
 #include "Editor.h"
@@ -523,6 +524,54 @@ TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Co
 		.bDebugRunning(Context.bHasEntryDebug && Context.DebugRunningEntry == Entry);
 }
 
+TFunction<TSharedRef<SWidget>()> SBangoYapEntryRow::MakeDragVisual(const FBangoNodeDecoratorContext& Context, int32 Entry)
+{
+	// Everything taken now: the context is gone by the time it's dragged.
+	const FBangoYapBlockData BlockData = FBangoYapBlockData::FromContext(Context);
+	const FString ConditionText = Context.EntryConditions.IsValidIndex(Entry) ? Context.EntryConditions[Entry] : FString();
+	const bool bDefault = Context.DefaultEntry == Entry;
+	const bool bDisabled = Context.EntryDisabled.IsValidIndex(Entry) && Context.EntryDisabled[Entry];
+	TArray<FBangoYapLineData> Lines;
+	if (Context.EntryStatements.IsValidIndex(Entry))
+	{
+		for (const TSharedPtr<FBangoNodeDecoratorContext>& Statement : Context.EntryStatements[Entry])
+		{
+			if (Statement.IsValid())
+			{
+				FBangoYapLineData& Line = Lines.Add_GetRef(FBangoYapLineData::FromContext(*Statement));
+				Line.SetFieldValue = nullptr;
+			}
+		}
+	}
+
+	return [BlockData, ConditionText, bDefault, bDisabled, Lines, Entry]() -> TSharedRef<SWidget>
+	{
+		TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
+		Box->AddSlot()
+		.AutoHeight()
+		[
+			SNew(SBangoYapEntryRow)
+			.Data(BlockData)
+			.Entry(Entry)
+			.ConditionWidget(SNew(STextBlock)
+				.Text(bDefault ? LOCTEXT("EntryRow_Default", "Default") : ConditionText.IsEmpty() ? LOCTEXT("EntryRow_Always", "Always") : FText::FromString(ConditionText))
+				.ColorAndOpacity(ConditionText.IsEmpty() ? BangoYapColor::Gray : BangoYapColor::LightGray))
+			.bDefault(bDefault)
+			.bDisabled(bDisabled)
+		];
+		for (const FBangoYapLineData& Line : Lines)
+		{
+			Box->AddSlot()
+			.AutoHeight()
+			.Padding(SBangoYapEntryStatements::StatementIndent, 2, 0, 2)
+			[
+				SNew(SBangoYapLineRow).Data(Line)
+			];
+		}
+		return Box;
+	};
+}
+
 namespace BangoYapEntryRowPrivate
 {
 	TSharedRef<SWidget> MakeAddButton(const FText& Label, const FText& Tip, TFunction<void()> OnClicked)
@@ -755,20 +804,52 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		];
 	}
 
-	// The condition row is the entry's drag handle (from its badge or background): dropped above or below another
-	// entry's (above the default only). A line or option dropped on an entry drawn in its row goes first in it.
+	// The whole entry (its condition row and its lines) is one drag row: dragged from its badge or background, it's
+	// dropped above or below another entry (above the default only). A line or option dropped on it, but not on one
+	// of its lines (they take their own), goes first in it from its top half, last from its bottom half.
 	TFunction<void(int32, int32)> MoveEntry = Context.MoveEntry;
 	TFunction<bool(int32, int32, int32, int32, FString&)> MoveEntryStatement = Context.MoveEntryStatement;
-	const TSharedRef<SWidget> DragHeader = SNew(SBangoYapDragRow)
+	const int32 StatementCount = Context.EntryStatements.IsValidIndex(Entry) ? Context.EntryStatements[Entry].Num() : 0;
+
+	TSharedRef<SWidget> Content = Header;
+	if (bInRow)
+	{
+		// Its lines or options under it, indented; their pins (an option's) on the node's right edge.
+		Content = SNew(SVerticalBox)
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			[
+				Header
+			]
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			.Padding(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 2.0f, 0.0f, 4.0f)
+			[
+				SNew(SBox)
+				.RenderOpacity(bEntryDisabled ? 0.4f : 1.0f)
+				[
+					SNew(SBangoYapEntryStatements, Context, Entry)
+				]
+			];
+	}
+
+	return SNew(SBangoYapDragRow)
 		.bCanDrag(!bDefault && (bool)MoveEntry)
 		.Kind(FBangoYapRowDragOp::EKind::Entry)
 		.Entry(Entry)
 		.DragLabel(FText::Format(LOCTEXT("Drag_Entry", "Move entry {0}"), FText::AsNumber(Entry + 1)))
-		.CanDrop([Entry, bInRow, bDefault, LastMovable](const FBangoYapRowDragOp& Op, bool bAbove)
+		.MakeDragVisual(bDefault ? nullptr : MakeDragVisual(Context, Entry))
+		.CanDrop([Entry, bInRow, bDefault, LastMovable, StatementCount](const FBangoYapRowDragOp& Op, bool bAbove)
 		{
 			if (Op.Kind == FBangoYapRowDragOp::EKind::Statement)
 			{
-				return bInRow; // into this entry, first
+				if (!bInRow)
+				{
+					return false;
+				}
+				// Not where it already is (first or last of this entry).
+				const bool bAlreadyThere = Op.Entry == Entry && (bAbove ? Op.Index == 0 : Op.Index == StatementCount - 1);
+				return !bAlreadyThere;
 			}
 			if (bDefault && !bAbove)
 			{
@@ -782,18 +863,24 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 			}
 			return FMath::Min(To, LastMovable) != Op.Entry;
 		})
-		.OnDrop([Entry, LastMovable, MoveEntry, MoveEntryStatement](const FBangoYapRowDragOp& Op, bool bAbove)
+		.OnDrop([Entry, LastMovable, MoveEntry, MoveEntryStatement, StatementCount](const FBangoYapRowDragOp& Op, bool bAbove)
 		{
 			if (Op.Kind == FBangoYapRowDragOp::EKind::Statement)
 			{
-				// First in this entry (unless it's there already).
-				if (MoveEntryStatement && !(Op.Entry == Entry && Op.Index == 0))
+				if (!MoveEntryStatement)
 				{
-					FString Error;
-					if (!MoveEntryStatement(Op.Entry, Op.Index, Entry, 0, Error) && !Error.IsEmpty())
-					{
-						FFieldWriter::ReportError(Error);
-					}
+					return;
+				}
+				// First in this entry, or last (counted without the moved one, if it's from this entry).
+				const int32 To = bAbove ? 0 : (Op.Entry == Entry ? StatementCount - 1 : StatementCount);
+				if (Op.Entry == Entry && Op.Index == To)
+				{
+					return;
+				}
+				FString Error;
+				if (!MoveEntryStatement(Op.Entry, Op.Index, Entry, To, Error) && !Error.IsEmpty())
+				{
+					FFieldWriter::ReportError(Error);
 				}
 				return;
 			}
@@ -821,30 +908,7 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 			}
 		})
 		[
-			Header
-		];
-
-	if (!bInRow)
-	{
-		return DragHeader;
-	}
-
-	// Its lines or options under it, indented; their pins (an option's) on the node's right edge.
-	return SNew(SVerticalBox)
-		+ SVerticalBox::Slot()
-		.AutoHeight()
-		[
-			DragHeader
-		]
-		+ SVerticalBox::Slot()
-		.AutoHeight()
-		.Padding(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 2.0f, 0.0f, 4.0f)
-		[
-			SNew(SBox)
-			.RenderOpacity(bEntryDisabled ? 0.4f : 1.0f)
-			[
-				SNew(SBangoYapEntryStatements, Context, Entry)
-			]
+			Content
 		];
 }
 

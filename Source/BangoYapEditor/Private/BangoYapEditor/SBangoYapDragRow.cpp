@@ -4,6 +4,9 @@
 #include "BangoYapGraphNodeAccess.h"
 #include "Rendering/DrawElements.h"
 #include "SGraphNode.h"
+#include "SGraphPanel.h"
+#include "Widgets/Layout/SDPIScaler.h"
+#include "Widgets/SBoxPanel.h"
 #include "Styling/AppStyle.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Images/SImage.h"
@@ -11,7 +14,10 @@
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Text/STextBlock.h"
 
-TSharedRef<FBangoYapRowDragOp> FBangoYapRowDragOp::New(EKind InKind, int32 InEntry, int32 InIndex, const TSharedPtr<SGraphNode>& InNode, const FText& InLabel)
+TWeakPtr<SBangoYapDragRow> SBangoYapDragRow::DropTarget;
+
+TSharedRef<FBangoYapRowDragOp> FBangoYapRowDragOp::New(EKind InKind, int32 InEntry, int32 InIndex, const TSharedPtr<SGraphNode>& InNode, const FText& InLabel,
+	const TSharedPtr<SWidget>& InVisual)
 {
 	TSharedRef<FBangoYapRowDragOp> Op = MakeShared<FBangoYapRowDragOp>();
 	Op->Kind = InKind;
@@ -19,21 +25,55 @@ TSharedRef<FBangoYapRowDragOp> FBangoYapRowDragOp::New(EKind InKind, int32 InEnt
 	Op->Index = InIndex;
 	Op->Node = InNode;
 	Op->Label = InLabel;
+	Op->Visual = InVisual;
+	if (InNode.IsValid())
+	{
+		if (const TSharedPtr<SGraphPanel> Panel = InNode->GetOwnerPanel())
+		{
+			Op->Zoom = Panel->GetZoomAmount();
+		}
+	}
 	// A closed hand while it's dragged (an open one over the grab handles).
 	Op->MouseCursor = EMouseCursor::GrabHandClosed;
 	Op->Construct();
 	return Op;
 }
 
+void FBangoYapRowDragOp::OnDrop(bool bDropWasHandled, const FPointerEvent& MouseEvent)
+{
+	if (const TSharedPtr<SBangoYapDragRow> Row = Source.Pin())
+	{
+		Row->SetDragging(false);
+	}
+	FDragDropOperation::OnDrop(bDropWasHandled, MouseEvent);
+}
+
 TSharedPtr<SWidget> FBangoYapRowDragOp::GetDefaultDecorator() const
 {
-	return SNew(SBorder)
+	const TSharedRef<SWidget> LabelWidget = SNew(SBorder)
 		.BorderImage(FAppStyle::GetBrush("Graph.ConnectorFeedback.Border"))
 		.Padding(FMargin(6, 3))
 		[
 			SNew(STextBlock)
 			.Text(Label)
 			.Font(FCoreStyle::GetDefaultFontStyle("Regular", 9))
+		];
+	if (!Visual.IsValid())
+	{
+		return LabelWidget;
+	}
+
+	// The row's copy, at the graph's zoom, half see-through.
+	return SNew(SDPIScaler)
+		.DPIScale(Zoom)
+		[
+			SNew(SBorder)
+			.BorderImage(FAppStyle::GetBrush("Graph.Node.Body"))
+			.Padding(4)
+			.RenderOpacity(0.7f)
+			[
+				Visual.ToSharedRef()
+			]
 		];
 }
 
@@ -83,10 +123,20 @@ void SBangoYapDragRow::Construct(const FArguments& InArgs)
 	DragLabel = InArgs._DragLabel;
 	CanDrop = InArgs._CanDrop;
 	OnDropped = InArgs._OnDrop;
+	MakeDragVisual = InArgs._MakeDragVisual;
 
+	// While it's dragged: a gap in its place.
 	ChildSlot
 	[
-		InArgs._Content.Widget
+		SNew(SBox)
+		.HeightOverride_Lambda([this]() { return bDragging ? FOptionalSize(DraggedGapHeight) : FOptionalSize(); })
+		[
+			SNew(SBox)
+			.Visibility_Lambda([this]() { return bDragging ? EVisibility::Hidden : EVisibility::Visible; })
+			[
+				InArgs._Content.Widget
+			]
+		]
 	];
 }
 
@@ -109,7 +159,11 @@ FReply SBangoYapDragRow::OnDragDetected(const FGeometry& MyGeometry, const FPoin
 		return FReply::Unhandled();
 	}
 	const TSharedPtr<SGraphNode> Node = BangoYapGraphNodeAccess::FindOwningNode(SharedThis(this));
-	return FReply::Handled().BeginDragDrop(FBangoYapRowDragOp::New(Kind, Entry, Index, Node, DragLabel));
+	const TSharedPtr<SWidget> Visual = MakeDragVisual ? TSharedPtr<SWidget>(MakeDragVisual()) : nullptr;
+	const TSharedRef<FBangoYapRowDragOp> Op = FBangoYapRowDragOp::New(Kind, Entry, Index, Node, DragLabel, Visual);
+	Op->Source = SharedThis(this);
+	bDragging = true;
+	return FReply::Handled().BeginDragDrop(Op);
 }
 
 TSharedPtr<FBangoYapRowDragOp> SBangoYapDragRow::FindDroppable(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent)
@@ -132,24 +186,35 @@ TSharedPtr<FBangoYapRowDragOp> SBangoYapDragRow::FindDroppable(const FGeometry& 
 
 void SBangoYapDragRow::OnDragEnter(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent)
 {
-	bDropHover = FindDroppable(MyGeometry, DragDropEvent).IsValid();
+	// Nothing: OnDragOver decides, innermost first (an entry gets it only if the line under the pointer didn't take it).
 }
 
 FReply SBangoYapDragRow::OnDragOver(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent)
 {
-	bDropHover = FindDroppable(MyGeometry, DragDropEvent).IsValid();
-	return bDropHover ? FReply::Handled() : FReply::Unhandled();
+	if (bDragging || !FindDroppable(MyGeometry, DragDropEvent).IsValid())
+	{
+		if (IsDropTarget())
+		{
+			DropTarget.Reset();
+		}
+		return FReply::Unhandled();
+	}
+	DropTarget = SharedThis(this);
+	return FReply::Handled();
 }
 
 void SBangoYapDragRow::OnDragLeave(const FDragDropEvent& DragDropEvent)
 {
-	bDropHover = false;
+	if (IsDropTarget())
+	{
+		DropTarget.Reset();
+	}
 }
 
 FReply SBangoYapDragRow::OnDrop(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent)
 {
-	const TSharedPtr<FBangoYapRowDragOp> Op = FindDroppable(MyGeometry, DragDropEvent);
-	bDropHover = false;
+	const TSharedPtr<FBangoYapRowDragOp> Op = bDragging ? nullptr : FindDroppable(MyGeometry, DragDropEvent);
+	DropTarget.Reset();
 	if (!Op.IsValid() || !OnDropped)
 	{
 		return FReply::Unhandled();
@@ -164,7 +229,7 @@ int32 SBangoYapDragRow::OnPaint(const FPaintArgs& Args, const FGeometry& Allotte
 	FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
 {
 	int32 Layer = SCompoundWidget::OnPaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle, bParentEnabled);
-	if (bDropHover)
+	if (IsDropTarget())
 	{
 		// Where it would go: a line along this row's top or bottom edge.
 		constexpr float Thickness = 3.0f;

@@ -294,6 +294,14 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 		.Entry(Entry)
 		.Index(Index)
 		.DragLabel(bPrompt ? LOCTEXT("Drag_Option", "Move option") : LOCTEXT("Drag_Line", "Move line"))
+		.MakeDragVisual([LineData]() -> TSharedRef<SWidget>
+		{
+			// A copy of the line as drawn, with nothing to edit.
+			FBangoYapLineData Copy = LineData;
+			Copy.SetFieldValue = nullptr;
+			Copy.ReplaceStatement = nullptr;
+			return SNew(SBangoYapLineRow).Data(Copy);
+		})
 		.CanDrop([ThisEntry, Index](const FBangoYapRowDragOp& Op, bool bAbove)
 		{
 			if (Op.Kind != FBangoYapRowDragOp::EKind::Statement)
