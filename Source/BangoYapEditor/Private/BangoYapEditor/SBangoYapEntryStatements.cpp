@@ -239,6 +239,9 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 		.Index(Index)
 		// Its gap row below it, with an insert here (after it); the one above the first is under the condition row.
 		.GapBelow(MakeInsertHere(Index + 1))
+		// Right-clicked: the node's menu is for this line or option (Insert Entry Block Above / Below split the entry
+		// here; Delete Entry).
+		.OnRightClick([SetMenuTarget = Context.SetMenuTarget, ThisEntry, Index]() { if (SetMenuTarget) { SetMenuTarget(ThisEntry, Index); } })
 		// Dropped on the trash beside it while it's dragged: removed (an option with its block).
 		.OnTrash([WeakThis, Index]() { if (TSharedPtr<SBangoYapEntryStatements> This = WeakThis.Pin()) { This->Remove(Index); } })
 		.NodeCommand(bPrompt ? TEXT("Prompt") : TEXT("Speech"))

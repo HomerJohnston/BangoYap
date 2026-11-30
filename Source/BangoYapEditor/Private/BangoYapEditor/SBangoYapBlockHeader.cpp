@@ -853,6 +853,9 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		.bCanLeaveNode(!bDefault && (bool)MoveEntryToNode)
 		// Dropped on the trash beside it while it's dragged: removed (with its lines or options; or its wire).
 		.OnTrash([RemoveEntry = Context.RemoveEntry, Entry]() { if (RemoveEntry) { RemoveEntry(Entry); } })
+		// Right-clicked (its condition row, or around its lines): the node's menu is for this entry (Insert Entry Block
+		// Above / Below, Delete Entry). A line right-clicked says so after this.
+		.OnRightClick([SetMenuTarget = Context.SetMenuTarget, Entry]() { if (SetMenuTarget) { SetMenuTarget(Entry, INDEX_NONE); } })
 		.MoveToNode([MoveEntryToNode, Entry](UEdGraphNode* ToNode, int32 ToEntry, int32 /*ToIndex*/, FString& OutError)
 		{
 			return MoveEntryToNode && MoveEntryToNode(Entry, ToNode, ToEntry, OutError);

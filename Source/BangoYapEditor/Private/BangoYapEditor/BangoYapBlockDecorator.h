@@ -26,6 +26,12 @@ public:
 	virtual TSharedPtr<SWidget> MakeRowsArea(const FBangoNodeDecoratorContext& Context) override;
 	/** A Speech's and a Prompt's entries hold their lines or options in their rows (SBangoYapEntryStatements), but the default (the bypass, which may hold anything). */
 	virtual bool DrawsEntryStatements(const FBangoNodeDecoratorContext& Context, int32 Entry) const override;
+	/**
+	 * A Speech's and a Prompt's node menu leaves BangoScripts' Entries section out: their rows add, move, disable and
+	 * remove entries. The items for the entry or line right-clicked (Insert Entry Block Above / Below, Delete Entry:
+	 * their rows call SetMenuTarget) stay.
+	 */
+	virtual bool ShowsEntriesMenu(const FBangoNodeDecoratorContext& Context) const override;
 
 	/** The commands drawn this way. */
 	static const TArray<FString>& GetCommandNames();

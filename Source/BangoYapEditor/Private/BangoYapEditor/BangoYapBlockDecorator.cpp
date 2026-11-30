@@ -77,6 +77,11 @@ bool FBangoYapBlockDecorator::DrawsEntryStatements(const FBangoNodeDecoratorCont
 	return bHoldsLines && Entry != Context.DefaultEntry;
 }
 
+bool FBangoYapBlockDecorator::ShowsEntriesMenu(const FBangoNodeDecoratorContext& Context) const
+{
+	return !(Context.CommandName == TEXT("Speech") || Context.CommandName == TEXT("Prompt"));
+}
+
 bool FBangoYapBlockDecorator::HidesField(const FBangoNodeDecoratorContext& Context, int32 FieldIndex) const
 {
 	return FBangoYapBlockData::HeaderCoversField(Context, FieldIndex);

@@ -142,6 +142,11 @@ public:
 		SLATE_ARGUMENT(FMoveToNode, MoveToNode)
 		/** Drawn in the gap row below it (RowGapSpace tall, over its drop gap): a statement's insert here. */
 		SLATE_ARGUMENT(TSharedPtr<SWidget>, GapBelow)
+		/**
+		 * Called as a right-click goes down on this row (or anything in it), before the node's menu opens, without
+		 * taking the click: an entry's or a line's row tells the node what the menu is for (SetMenuTarget).
+		 */
+		SLATE_ARGUMENT(TFunction<void()>, OnRightClick)
 		/** Removes this row: while it's dragged, a trash shows at its left, and dropping it there calls this (unbound: no trash). */
 		SLATE_ARGUMENT(TFunction<void()>, OnTrash)
 	SLATE_END_ARGS()
@@ -195,6 +200,7 @@ public:
 	static TSharedRef<SWidget> MakeGrip(const TWeakPtr<SWidget>& Owner, const FText& ToolTipText, bool bFullHeight = false,
 		const TSharedPtr<SWidget>& Middle = nullptr, float MiddleSize = 16.0f);
 
+	virtual FReply OnPreviewMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
 	virtual FReply OnMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
 	virtual FReply OnDragDetected(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent) override;
 	virtual FReply OnDragOver(const FGeometry& MyGeometry, const FDragDropEvent& DragDropEvent) override;
@@ -239,6 +245,7 @@ private:
 	bool bCanLeaveNode = false;
 	FMoveToNode MoveToNode;
 	TFunction<void()> OnTrash;
+	TFunction<void()> OnRightClick;
 
 	/** While it's dragged. */
 	bool bDragging = false;

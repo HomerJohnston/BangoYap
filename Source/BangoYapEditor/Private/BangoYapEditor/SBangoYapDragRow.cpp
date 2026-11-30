@@ -296,6 +296,7 @@ void SBangoYapDragRow::Construct(const FArguments& InArgs)
 	bCanLeaveNode = InArgs._bCanLeaveNode;
 	MoveToNode = InArgs._MoveToNode;
 	OnTrash = InArgs._OnTrash;
+	OnRightClick = InArgs._OnRightClick;
 
 	const auto PlaceAbove = [this]() { const TSharedPtr<FBangoYapRowDragOp> Op = GetActiveDrag(); return Op.IsValid() ? GetPlace(*Op, true) : FBangoYapDropPlace(); };
 	const auto PlaceBelow = [this]() { const TSharedPtr<FBangoYapRowDragOp> Op = GetActiveDrag(); return Op.IsValid() ? GetPlace(*Op, false) : FBangoYapDropPlace(); };
@@ -570,6 +571,17 @@ bool SBangoYapDragRow::PickPlace(const FGeometry& MyGeometry, const FDragDropEve
 	}
 	OutPlace = GetPlace(*Op, bOutAbove);
 	return OutPlace.IsSet();
+}
+
+FReply SBangoYapDragRow::OnPreviewMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent)
+{
+	// Seen on the way down, outermost first (the node clears its menu target, then an entry's row sets it, then a
+	// line's row in it): the innermost row under the pointer is what's kept. A part taking the click doesn't hide it.
+	if (MouseEvent.GetEffectingButton() == EKeys::RightMouseButton && OnRightClick)
+	{
+		OnRightClick();
+	}
+	return FReply::Unhandled();
 }
 
 FReply SBangoYapDragRow::OnMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent)
