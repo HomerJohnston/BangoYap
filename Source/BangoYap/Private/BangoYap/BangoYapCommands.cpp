@@ -726,6 +726,8 @@ namespace BangoYapPrivate
 			.Entries(/*bOptional*/ true)
 			.EntriesHold({ TEXT("Say"), TEXT("SayM") }, /*bMany*/ true)
 			.DefaultHoldsAnything()
+			// The editor keeps the default (bypass) there exactly when every enabled entry has a condition.
+			.DefaultWhenAllConditional()
 			.InCategory(Category)
 			.Describe(TEXT("A group of lines, said one after another (run all), or one of them (select one, select random). In a Conversation block, they're part of the conversation; otherwise free speech. Its block can be a list of entries (entry if (condition): / entry:), each holding only Say and SayM lines: run all plays each entry that passes, select one the first, select random one of them. A default: (the bypass) runs when none can, and holds anything (a goto, say)."));
 
@@ -1372,6 +1374,8 @@ namespace BangoYapPrivate
 			.Entries(/*bOptional*/ true)
 			.EntriesHold({ TEXT("AddPrompt"), TEXT("AddPromptM") }, /*bMany*/ true)
 			.DefaultHoldsAnything()
+			// The editor keeps the default (bypass) there exactly when every enabled entry has a condition.
+			.DefaultWhenAllConditional()
 			.InCategory(Category)
 			.Describe(TEXT("Shows the player the AddPrompts reached in its block, and waits for their choice: the chosen one is said, then its block runs. Must be in a conversation. With none reached, does nothing. Its block can be a list of entries (entry if (condition): / entry:), each holding only AddPrompt and AddPromptM options: an entry's options are shown while its condition holds, even if it comes true while the player chooses. A default: (the bypass) runs instead when no option can be shown, at the start or later, and holds anything (a goto out of the conversation, say)."));
 

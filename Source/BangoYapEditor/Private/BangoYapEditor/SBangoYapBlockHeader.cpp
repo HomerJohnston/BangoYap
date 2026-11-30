@@ -637,17 +637,25 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRowsArea(const FBangoNodeDecoratorCon
 				[AddEntry]() { AddEntry(); })
 		];
 	}
-	if (Context.AddDefaultEntry && Context.bCanAddDefaultEntry)
+	// No button for the default: Speech and Prompt keep it themselves (DefaultWhenAllConditional), there exactly when
+	// every enabled entry has a condition. One that should be there and isn't (a script typed so) is marked here.
+	if (Context.bDefaultMissing)
 	{
-		TFunction<void()> AddDefault = Context.AddDefaultEntry;
-		AddButtons->AddSlot()
-		.AutoWidth()
-		.Padding(4, 0, 0, 0)
+		Rows->AddSlot()
+		.AutoHeight()
+		.Padding(Bango::NodePins::EdgeInset + 4.0f, 2.0f, Bango::NodePins::EdgeInset, 0.0f)
 		[
-			MakeAddButton(LOCTEXT("AddDefault", "Default (bypass)"),
-				bPrompt ? LOCTEXT("AddDefaultTip_Prompt", "Add the default: the bypass, run instead of the prompt when no option can be shown. Wire what it does to its pin.")
-					: LOCTEXT("AddDefaultTip_Speech", "Add the default: the bypass, run when no entry can play. Wire what it does to its pin."),
-				[AddDefault]() { AddDefault(); })
+			SNew(SBorder)
+			.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
+			.BorderBackgroundColor(BangoYapColor::Red.CopyWithNewOpacity(0.25f))
+			.Padding(FMargin(6, 2))
+			.ToolTipText(FText::FromString(Context.DefaultProblem))
+			[
+				SNew(STextBlock)
+				.Text(bPrompt ? LOCTEXT("DefaultMissing_Prompt", "No bypass: every entry has a condition") : LOCTEXT("DefaultMissing_Speech", "No default: every entry has a condition"))
+				.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
+				.ColorAndOpacity(BangoYapColor::Red)
+			]
 		];
 	}
 	Rows->AddSlot()
@@ -673,8 +681,11 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		? Context.MakePinWidget(bDefault ? Bango::NodePins::Default : Bango::NodePins::Entry(Entry))
 		: SNullWidget::NullWidget;
 
-	// The condition row (BangoScripts' drag row puts the entry's controls on it, outside the node: Header below).
-	const TSharedRef<SWidget> Header = SNew(SOverlay)
+	// The condition row (BangoScripts' drag row puts the entry's controls on it, outside the node: Header below). A
+	// default that can never run (an enabled entry has no condition, and it isn't empty, so it's kept) has a red
+	// outline, and why as its tooltip, as its pin is red (DefaultWhenAllConditional).
+	const bool bUnreachable = bDefault && Context.bDefaultUnreachable;
+	const TSharedRef<SOverlay> Header = SNew(SOverlay)
 		+ SOverlay::Slot()
 		[
 			SNew(SHorizontalBox)
@@ -696,6 +707,17 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 				]
 			]
 		];
+	if (bUnreachable)
+	{
+		Header->AddSlot()
+		[
+			SNew(SBorder)
+			.Visibility(EVisibility::HitTestInvisible)
+			.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Border_Thick_RoundedSquare))
+			.BorderBackgroundColor(BangoYapColor::Red)
+		];
+		Header->SetToolTipText(FText::FromString(Context.DefaultProblem));
+	}
 	// The whole entry (its condition row and its lines) is one drag row (BangoScripts' SBangoEntryDragRow, which works
 	// out where things can go and moves them): dragged from its badge, background or grab handle, it's dropped above or
 	// below another entry (above the default only), into another node of the same command, onto the bare graph (a new
