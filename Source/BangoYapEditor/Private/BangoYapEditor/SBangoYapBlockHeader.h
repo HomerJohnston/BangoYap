@@ -108,6 +108,10 @@ public:
 		SLATE_ARGUMENT(FBangoYapBlockData, Data)
 		SLATE_ARGUMENT(int32, Entry)
 		SLATE_ARGUMENT(TSharedPtr<SWidget>, ConditionWidget)
+		/** The condition as written (empty for `entry:` and the default), for the Say if / Skip if button. */
+		SLATE_ARGUMENT(FString, ConditionText)
+		/** Writes a new condition (as written), as one undoable change; unbound: the button can't toggle. */
+		SLATE_ARGUMENT(TFunction<void(const FString&)>, SetCondition)
 		/** The default entry (default:), which passes when none of the others does. */
 		SLATE_ARGUMENT(bool, bDefault)
 		SLATE_ARGUMENT(bool, bDisabled)
@@ -117,6 +121,20 @@ public:
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs);
+
+	/** How a condition reads to the Say if / Skip if button: wrapped whole in ( ), and with a leading ! on that. */
+	enum class EConditionSense : uint8 { None, SayIf, SkipIf };
+	/**
+	 * `!( ... )`: SkipIf; `( ... )`: SayIf (the parentheses wrapping the whole condition, ignoring spaces around it and
+	 * after the !); anything else: None (no button).
+	 */
+	static EConditionSense GetConditionSense(const FString& Condition);
+	/** The condition with its sense switched: the leading ! taken off a SkipIf, put on a SayIf. Unchanged for None. */
+	static FString ToggleConditionSense(const FString& Condition);
+	/** What's inside the parentheses of a SayIf or SkipIf condition (trimmed); the condition itself for None. */
+	static FString GetConditionInner(const FString& Condition);
+	/** The Say if / Skip if button for Condition (a Prompt's option: Show if / Hide if; the null widget when it reads as neither). */
+	static TSharedRef<SWidget> MakeSenseButton(const FString& Condition, const TFunction<void(const FString&)>& SetCondition, bool bPrompt);
 
 	/**
 	 * A Speech's or Prompt's rows area (Bango v0.144, IBangoNodeDecorator::MakeRowsArea): a row per entry (MakeRow),

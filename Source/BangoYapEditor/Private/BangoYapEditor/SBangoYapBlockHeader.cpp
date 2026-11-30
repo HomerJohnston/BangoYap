@@ -4,6 +4,7 @@
 #include "BangoYapEditorStyle.h"
 #include "BangoYapLineTiming.h"
 #include "BangoYapFieldWriter.h"
+#include "Editor.h"
 #include "SBangoEntryDragRow.h"
 #include "SBangoYapEntryStatements.h"
 #include "SBangoYapLineRow.h"
@@ -494,10 +495,155 @@ TSharedRef<SWidget> SBangoYapBlockHeader::MakeNameBox()
 
 // ================================================================================================ Entry rows
 
+SBangoYapEntryRow::EConditionSense SBangoYapEntryRow::GetConditionSense(const FString& Condition)
+{
+	FString Text = Condition.TrimStartAndEnd();
+	bool bNot = false;
+	if (Text.StartsWith(TEXT("!")))
+	{
+		bNot = true;
+		Text = Text.Mid(1).TrimStart();
+	}
+	if (Text.Len() < 2 || Text[0] != TEXT('(') || Text[Text.Len() - 1] != TEXT(')'))
+	{
+		return EConditionSense::None;
+	}
+	// The first ( must close at the last ): `(a) and (b)` starts and ends with them, but isn't wrapped whole. What's in
+	// a string doesn't count.
+	int32 Depth = 0;
+	bool bInString = false;
+	for (int32 i = 0; i < Text.Len(); ++i)
+	{
+		const TCHAR C = Text[i];
+		if (bInString)
+		{
+			if (C == TEXT('\\'))
+			{
+				++i;
+			}
+			else if (C == TEXT('"'))
+			{
+				bInString = false;
+			}
+			continue;
+		}
+		if (C == TEXT('"'))
+		{
+			bInString = true;
+		}
+		else if (C == TEXT('('))
+		{
+			++Depth;
+		}
+		else if (C == TEXT(')'))
+		{
+			--Depth;
+			if (Depth == 0 && i != Text.Len() - 1)
+			{
+				return EConditionSense::None;
+			}
+		}
+	}
+	if (Depth != 0)
+	{
+		return EConditionSense::None;
+	}
+	return bNot ? EConditionSense::SkipIf : EConditionSense::SayIf;
+}
+
+FString SBangoYapEntryRow::ToggleConditionSense(const FString& Condition)
+{
+	const EConditionSense Sense = GetConditionSense(Condition);
+	const FString Text = Condition.TrimStartAndEnd();
+	if (Sense == EConditionSense::SkipIf)
+	{
+		return Text.Mid(1).TrimStart();
+	}
+	if (Sense == EConditionSense::SayIf)
+	{
+		return TEXT("!") + Text;
+	}
+	return Condition;
+}
+
+FString SBangoYapEntryRow::GetConditionInner(const FString& Condition)
+{
+	const EConditionSense Sense = GetConditionSense(Condition);
+	if (Sense == EConditionSense::None)
+	{
+		return Condition;
+	}
+	FString Text = Condition.TrimStartAndEnd();
+	if (Sense == EConditionSense::SkipIf)
+	{
+		Text = Text.Mid(1).TrimStart();
+	}
+	// Without the ( and ) that wrap it whole.
+	return Text.Mid(1, Text.Len() - 2).TrimStartAndEnd();
+}
+
+TSharedRef<SWidget> SBangoYapEntryRow::MakeSenseButton(const FString& Condition, const TFunction<void(const FString&)>& SetCondition, bool bPrompt)
+{
+	const EConditionSense Sense = GetConditionSense(Condition);
+	if (Sense == EConditionSense::None)
+	{
+		return SNullWidget::NullWidget;
+	}
+	const bool bSkip = Sense == EConditionSense::SkipIf;
+	const bool bCanToggle = (bool)SetCondition && !(GEditor && GEditor->PlayWorld);
+	return SNew(SButton)
+		.ButtonStyle(&FBangoYapEditorStyle::Get().GetWidgetStyle<FButtonStyle>(FBangoYapEditorStyle::ButtonStyle_RowControls))
+		.ContentPadding(FMargin(4, 1))
+		.IsEnabled(bCanToggle)
+		.ToolTipText(bPrompt
+			? (bSkip ? LOCTEXT("Sense_HideTip", "Its options are hidden while the condition holds (it starts with !). Click to make it Show if.")
+				: LOCTEXT("Sense_ShowTip", "Its options are shown while the condition holds. Click to make it Hide if (a ! in front)."))
+			: (bSkip ? LOCTEXT("Sense_SkipTip", "Skipped if the condition holds (it starts with !). Click to make it Say if.")
+				: LOCTEXT("Sense_SayTip", "Said if the condition holds. Click to make it Skip if (a ! in front).")))
+		.OnClicked_Lambda([Condition, SetCondition]()
+		{
+			if (SetCondition)
+			{
+				SetCondition(ToggleConditionSense(Condition));
+			}
+			return FReply::Handled();
+		})
+		[
+			SNew(STextBlock)
+			.Text(bPrompt ? (bSkip ? LOCTEXT("Sense_Hide", "Hide if:") : LOCTEXT("Sense_Show", "Show if:"))
+				: (bSkip ? LOCTEXT("Sense_Skip", "Skip if:") : LOCTEXT("Sense_Say", "Say if:")))
+			.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
+			.ColorAndOpacity(bSkip ? BangoYapColor::Red : BangoYapColor::LightGray)
+		];
+}
+
 TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Context, int32 Entry)
 {
+	// The condition as written.
+	const FString ConditionText = Context.DefaultEntry == Entry || !Context.EntryConditions.IsValidIndex(Entry) ? FString() : Context.EntryConditions[Entry];
+
 	TSharedPtr<SWidget> Condition;
-	if (Context.MakeEntryConditionWidget)
+	const EConditionSense Sense = GetConditionSense(ConditionText);
+	if (Sense != EConditionSense::None && Context.MakeEntryConditionWidgetWithView)
+	{
+		// The Say if / Skip if button stands for the ( ) (or !( )) around the condition, so the box shows and edits only
+		// what's inside it, and puts the same wrapping back on what's typed (typed empty: no condition, so it always
+		// passes and the button goes).
+		FBangoConditionView View;
+		View.Shown = GetConditionInner(ConditionText);
+		const bool bSkip = Sense == EConditionSense::SkipIf;
+		View.Write = [bSkip](const FString& Typed) -> FString
+		{
+			const FString Inner = Typed.TrimStartAndEnd();
+			if (Inner.IsEmpty())
+			{
+				return FString();
+			}
+			return FString::Printf(TEXT("%s(%s)"), bSkip ? TEXT("!") : TEXT(""), *Inner);
+		};
+		Condition = Context.MakeEntryConditionWidgetWithView(Entry, View);
+	}
+	else if (Context.MakeEntryConditionWidget)
 	{
 		Condition = Context.MakeEntryConditionWidget(Entry);
 	}
@@ -510,10 +656,26 @@ TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Co
 			.ColorAndOpacity(Text.IsEmpty() ? BangoYapColor::Gray : BangoYapColor::LightGray);
 	}
 
+	// How to write a new condition (for the Say if / Skip if button).
+	TFunction<void(const FString&)> SetCondition;
+	if (Context.SetEntryCondition)
+	{
+		SetCondition = [SetEntryCondition = Context.SetEntryCondition, Entry](const FString& NewCondition)
+		{
+			FString Error;
+			if (!SetEntryCondition(Entry, NewCondition, Error) && !Error.IsEmpty())
+			{
+				BangoYapEditor::FFieldWriter::ReportError(Error);
+			}
+		};
+	}
+
 	return SNew(SBangoYapEntryRow)
 		.Data(FBangoYapBlockData::FromContext(Context))
 		.Entry(Entry)
 		.ConditionWidget(Condition)
+		.ConditionText(ConditionText)
+		.SetCondition(SetCondition)
 		.bDefault(Context.DefaultEntry == Entry)
 		.bDisabled(Context.EntryDisabled.IsValidIndex(Entry) && Context.EntryDisabled[Entry])
 		.bHasDebug(Context.bHasEntryDebug)
@@ -864,6 +1026,15 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 								.ColorAndOpacity(BangoYapColor::White)
 							]
 						]
+					]
+					// Say if / Skip if: shown when the condition is wrapped whole in ( ) (with a leading !: Skip if);
+					// clicking it puts on or takes off the !.
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					.Padding(0, 0, GetConditionSense(InArgs._ConditionText) == EConditionSense::None ? 0.0f : 6.0f, 0)
+					[
+						MakeSenseButton(InArgs._ConditionText, InArgs._SetCondition, bPrompt)
 					]
 					+ SHorizontalBox::Slot()
 					.FillWidth(1.0f)
