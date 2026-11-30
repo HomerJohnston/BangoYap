@@ -8,7 +8,7 @@
 #include "EdGraph/EdGraphNode.h"
 #include "Editor.h"
 #include "Framework/Application/SlateApplication.h"
-#include "SBangoYapDragRow.h"
+#include "SBangoEntryDragRow.h"
 #include "SBangoYapLineRow.h"
 #include "ScopedTransaction.h"
 #include "Styling/AppStyle.h"
@@ -45,10 +45,7 @@ void SBangoYapEntryStatements::Construct(const FArguments& InArgs, const FBangoN
 	Entry = InEntry;
 	bPrompt = Context.CommandName == TEXT("Prompt");
 	InsertEntryStatement = Context.InsertEntryStatement;
-	RemoveEntryStatement = Context.RemoveEntryStatement;
-	MoveEntryStatement = Context.MoveEntryStatement;
 	SetEntryStatementDisabled = Context.SetEntryStatementDisabled;
-	GraphNode = Context.GraphNode;
 
 	EntryDraws = Context.EntryDrawsStatements;
 	StatementCounts.SetNumZeroed(Context.EntryStatements.Num());
@@ -221,35 +218,25 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 			.WidthOverride(ButtonSize)
 			.Padding(0, 8, 0, 8)
 			[
-				SBangoYapDragRow::MakeGrip(WeakRow, bPrompt ? LOCTEXT("Grip_Option", "Drag to move the option") : LOCTEXT("Grip_Line", "Drag to move the line"), /*bFullHeight*/ true,
-					DisableToggle, IconSize)
+				SBangoEntryDragRow::MakeGrip(WeakRow, bPrompt ? LOCTEXT("Grip_Option", "Drag to move the option") : LOCTEXT("Grip_Line", "Drag to move the line"), /*bFullHeight*/ true,
+					DisableToggle, IconSize, FBangoYapEditorStyle::GetDragStyle())
 			]
 		]
 	];
 
-	// Dragged (from its background) within its entry, into another drawn in its row, or into another node of the
-	// same command (moved there by this node, wires, comment and block with it); a line or option dropped on it goes
-	// above or below it.
-	const TWeakPtr<SBangoYapEntryStatements> WeakDropTarget = SharedThis(this);
-	const int32 ThisEntry = Entry;
-	const TFunction<bool(int32, int32, UEdGraphNode*, int32, int32, FString&)> MoveToOtherNode = Context.MoveEntryStatementToNode;
-	return SNew(SBangoYapDragRow)
-		.Kind(FBangoYapRowDragOp::EKind::Statement)
+	// Dragged (from its background or grab handle) by BangoScripts' row drag, which works out where it can go and
+	// moves it: within its entry, into another drawn in its row, into another node whose entries hold it, onto the
+	// bare graph (a node of its own), or onto the trash at its left (removed). A line or option dropped on it goes
+	// above or below it. Right-clicked, it tells the node its menu is for it (Insert Entry Block Above / Below split
+	// the entry here; Delete Entry).
+	return SNew(SBangoEntryDragRow)
+		.Kind(EBangoEntryDragKind::Statement)
+		.GraphNode(Context.GraphNode)
 		.Entry(Entry)
 		.Index(Index)
+		.Style(FBangoYapEditorStyle::GetDragStyle())
 		// Its gap row below it, with an insert here (after it); the one above the first is under the condition row.
 		.GapBelow(MakeInsertHere(Index + 1))
-		// Right-clicked: the node's menu is for this line or option (Insert Entry Block Above / Below split the entry
-		// here; Delete Entry).
-		.OnRightClick([SetMenuTarget = Context.SetMenuTarget, ThisEntry, Index]() { if (SetMenuTarget) { SetMenuTarget(ThisEntry, Index); } })
-		// Dropped on the trash beside it while it's dragged: removed (an option with its block).
-		.OnTrash([WeakThis, Index]() { if (TSharedPtr<SBangoYapEntryStatements> This = WeakThis.Pin()) { This->Remove(Index); } })
-		.NodeCommand(bPrompt ? TEXT("Prompt") : TEXT("Speech"))
-		.bCanLeaveNode((bool)MoveToOtherNode)
-		.MoveToNode([MoveToOtherNode, ThisEntry, Index](UEdGraphNode* ToNode, int32 ToEntry, int32 ToIndex, FString& OutError)
-		{
-			return MoveToOtherNode && MoveToOtherNode(ThisEntry, Index, ToNode, ToEntry, ToIndex, OutError);
-		})
 		.DragLabel(bPrompt ? LOCTEXT("Drag_Option", "Move option") : LOCTEXT("Drag_Line", "Move line"))
 		.MakeDragVisual([LineData]() -> TSharedRef<SWidget>
 		{
@@ -258,31 +245,6 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 			Copy.SetFieldValue = nullptr;
 			Copy.ReplaceStatement = nullptr;
 			return SNew(SBangoYapLineRow).Data(Copy);
-		})
-		.CanDrop([ThisEntry, Index](const FBangoYapRowDragOp& Op, bool bAbove)
-		{
-			if (Op.Kind != FBangoYapRowDragOp::EKind::Statement)
-			{
-				return false;
-			}
-			// Not onto itself, nor where it already is (in the node it came from).
-			const bool bSame = Op.bOverSourceNode && Op.Entry == ThisEntry
-				&& (Op.Index == Index || (bAbove && Op.Index == Index - 1) || (!bAbove && Op.Index == Index + 1));
-			return !bSame;
-		})
-		.OnDrop([WeakDropTarget, Index](const FBangoYapRowDragOp& Op, bool bAbove)
-		{
-			if (const TSharedPtr<SBangoYapEntryStatements> This = WeakDropTarget.Pin())
-			{
-				if (Op.bOverSourceNode)
-				{
-					This->DropStatement(Op.Entry, Op.Index, bAbove ? Index : Index + 1);
-				}
-				else
-				{
-					MoveFromOtherNode(This->GraphNode.Get(), This->Entry, bAbove ? Index : Index + 1, Op);
-				}
-			}
 		})
 		[
 			Row
@@ -302,9 +264,10 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeInsertHereRow(TFunction<TShare
 	// Its + InsertButtonHeight tall and centred on the gap (negative padding: it asks for no room, and a graph node
 	// doesn't clip), in the grab handles' column.
 	constexpr float ButtonSize = RowButtonSize;
-	const float Overhang = (InsertButtonHeight - SBangoYapDragRow::RowGapSpace) * 0.5f;
+	const float RowGapSpace = FBangoYapEditorStyle::GetDragStyle().RowGapSpace;
+	const float Overhang = (InsertButtonHeight - RowGapSpace) * 0.5f;
 	return SNew(SBox)
-		.HeightOverride(SBangoYapDragRow::RowGapSpace)
+		.HeightOverride(RowGapSpace)
 		[
 			SNew(SOverlay)
 			+ SOverlay::Slot()
@@ -449,49 +412,6 @@ void SBangoYapEntryStatements::Insert(const TCHAR* Command, int32 Index)
 	// Clicking selects the node (as the row controls do), so they stay shown on the node drawn again.
 	BangoYapGraphNodeAccess::SelectOwningNode(Self);
 	Report(InsertEntryStatement(Entry, At, MakeNewStatement(Command, At), Error), Error);
-}
-
-void SBangoYapEntryStatements::MoveFromOtherNode(UEdGraphNode* ToNode, int32 ToEntry, int32 ToIndex, const FBangoYapRowDragOp& Op)
-{
-	if (!ToNode || !Op.MoveToNode)
-	{
-		return;
-	}
-	FString Error;
-	Report(Op.MoveToNode(ToNode, ToEntry, ToIndex, Error), Error);
-}
-
-void SBangoYapEntryStatements::DropStatement(int32 FromEntry, int32 FromIndex, int32 ToIndex)
-{
-	if (!MoveEntryStatement)
-	{
-		return;
-	}
-	// ToIndex is counted with the moved one still there; MoveEntryStatement counts without it.
-	int32 To = ToIndex;
-	if (FromEntry == Entry && FromIndex < To)
-	{
-		--To;
-	}
-	if (FromEntry == Entry && FromIndex == To)
-	{
-		return;
-	}
-	const TSharedRef<SWidget> Self = AsShared();
-	BangoYapGraphNodeAccess::SelectOwningNode(Self);
-	FString Error;
-	Report(MoveEntryStatement(FromEntry, FromIndex, Entry, To, Error), Error);
-}
-
-void SBangoYapEntryStatements::Remove(int32 Index)
-{
-	if (!RemoveEntryStatement)
-	{
-		return;
-	}
-	const TSharedRef<SWidget> Self = AsShared();
-	FString Error;
-	Report(RemoveEntryStatement(Entry, Index, Error), Error);
 }
 
 void SBangoYapEntryStatements::SetDisabled(int32 Index, bool bDisabled)

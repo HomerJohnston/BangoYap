@@ -17,6 +17,12 @@ public:
 
 	static const FSlateBrush* GetBrush(FName Name);
 
+	/**
+	 * The look of the rows' drag (BangoScripts' SBangoEntryDragRow): drop gaps in light blue (red where a node can't
+	 * go), dark grey grab bars and trash, light grey grips; on the rounded white box. Made once, after Initialize.
+	 */
+	static const struct FBangoEntryDragStyle& GetDragStyle();
+
 	/** The icon for a mood, by its tag's last part ("Happy"); a question mark for one without an icon; empty: no mood. */
 	static const FSlateBrush* GetMoodBrush(const FString& MoodName);
 

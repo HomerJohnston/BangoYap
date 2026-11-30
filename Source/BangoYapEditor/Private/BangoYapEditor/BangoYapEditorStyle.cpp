@@ -1,5 +1,7 @@
 #include "BangoYapEditorStyle.h"
 
+#include "SBangoEntryDragRow.h"
+
 #include "HAL/FileManager.h"
 #include "Interfaces/IPluginManager.h"
 #include "Styling/AppStyle.h"
@@ -142,6 +144,27 @@ const ISlateStyle& FBangoYapEditorStyle::Get()
 {
 	check(StyleInstance.IsValid());
 	return *StyleInstance;
+}
+
+const FBangoEntryDragStyle& FBangoYapEditorStyle::GetDragStyle()
+{
+	static const FBangoEntryDragStyle DragStyle = []()
+	{
+		FBangoEntryDragStyle Style;
+		Style.GapBrush = GetBrush(Box_SolidWhite_Rounded);
+		Style.GapColor = BangoYapColor::LightBlue;
+		Style.RefusedGapColor = BangoYapColor::Red;
+		Style.GripColor = BangoYapColor::LightGray;
+		Style.GripBarBrush = GetBrush(Box_SolidWhite_Rounded);
+		Style.GripBarColor = BangoYapColor::DarkGray;
+		Style.TrashBrush = GetBrush(Box_SolidWhite_Rounded);
+		Style.TrashColor = BangoYapColor::DarkGray;
+		Style.TrashOverColor = BangoYapColor::Red;
+		Style.TrashIconColor = BangoYapColor::LightGray;
+		// Anything left null (the grip and trash icons, the dragged copy's backing) is the editor's.
+		return Style.WithDefaults();
+	}();
+	return DragStyle;
 }
 
 const FSlateBrush* FBangoYapEditorStyle::GetBrush(FName Name)

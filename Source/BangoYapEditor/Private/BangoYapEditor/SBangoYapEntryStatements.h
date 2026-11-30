@@ -56,13 +56,6 @@ public:
 	 */
 	static TSharedRef<SWidget> MakeInsertHereRow(TFunction<TSharedPtr<SWidget>()> GetHoverOwner, bool bInPrompt, TFunction<void()> OnInsert);
 
-	/**
-	 * A line or option dragged from another node of the same command, dropped before ToIndex in entry ToEntry of
-	 * ToNode (this one): moved by its own node (MoveEntryStatementToNode), as one undoable change, its comment, block
-	 * and wires going with it.
-	 */
-	static void MoveFromOtherNode(UEdGraphNode* ToNode, int32 ToEntry, int32 ToIndex, const class FBangoYapRowDragOp& Op);
-
 	/** Must be made in MakeRowsArea (the statements' pins are placed there, at the rows' right ends: the node's edge). */
 	void Construct(const FArguments& InArgs, const FBangoNodeDecoratorContext& Context, int32 InEntry);
 
@@ -80,9 +73,6 @@ private:
 	/** The speaker to give a statement added to entry Entry: its last line's, else the nearest entry's. */
 	static FString FindNewTarget(const FBangoNodeDecoratorContext& Context, int32 Entry);
 	void Insert(const TCHAR* Command, int32 Index);
-	void Remove(int32 Index);
-	/** A line or option dragged here (from this entry or another of the node's): dropped before ToIndex in this entry (counted with it still where it was). */
-	void DropStatement(int32 FromEntry, int32 FromIndex, int32 ToIndex);
 	void SetDisabled(int32 Index, bool bDisabled);
 	static void Report(bool bDone, const FString& Error);
 
@@ -97,9 +87,5 @@ private:
 	TArray<FString> StatementTargets;
 
 	TFunction<bool(int32, int32, const FString&, FString&)> InsertEntryStatement;
-	TFunction<bool(int32, int32, FString&)> RemoveEntryStatement;
-	TFunction<bool(int32, int32, int32, int32, FString&)> MoveEntryStatement;
 	TFunction<bool(int32, int32, bool, FString&)> SetEntryStatementDisabled;
-	/** The node it's in, for a line or option dragged here from another node. */
-	TWeakObjectPtr<UEdGraphNode> GraphNode;
 };

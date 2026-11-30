@@ -5,7 +5,7 @@
 #include "BangoYapLineTiming.h"
 #include "BangoYapFieldWriter.h"
 #include "BangoYapGraphNodeAccess.h"
-#include "SBangoYapDragRow.h"
+#include "SBangoEntryDragRow.h"
 #include "SBangoYapEntryStatements.h"
 #include "SBangoYapLineRow.h"
 #include "ScopedTransaction.h"
@@ -670,8 +670,6 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 	const bool bInRow = Context.EntryDrawsStatements.IsValidIndex(Entry) && Context.EntryDrawsStatements[Entry];
 	const bool bDefault = Context.DefaultEntry == Entry;
 	const bool bEntryDisabled = Context.EntryDisabled.IsValidIndex(Entry) && Context.EntryDisabled[Entry];
-	const int32 Count = Context.EntryConditions.Num();
-	const int32 LastMovable = Context.DefaultEntry != INDEX_NONE ? Context.DefaultEntry - 1 : Count - 1;
 
 	// The entry's own pin: wired to its nodes for the default (and any entry drawn as nodes); an entry drawn in its
 	// row has nothing wired to it, so it's placed here but hidden (left out, it would go in the output column).
@@ -776,23 +774,20 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 					bDefault ? SNullWidget::NullWidget : StaticCastSharedRef<SWidget>(SNew(SBox)
 						.WidthOverride(ControlSize)
 						[
-							SBangoYapDragRow::MakeGrip(WeakRow, LOCTEXT("Grip_Entry", "Drag to move the entry"), /*bFullHeight*/ true)
+							SBangoEntryDragRow::MakeGrip(WeakRow, LOCTEXT("Grip_Entry", "Drag to move the entry"), /*bFullHeight*/ true,
+								nullptr, 16.0f, FBangoYapEditorStyle::GetDragStyle())
 						])
 				]
 			]
 		];
 	}
 
-	// The whole entry (its condition row and its lines) is one drag row: dragged from its badge, background or grab
-	// handle, it's dropped above or below another entry (above the default only). A line or option goes into it
-	// through its lines' gaps; over its condition row or padding, first (top half) or last (bottom half), lighting the
-	// first line's gap above or the last one's below; anywhere over an empty entry, lighting the gap under its
-	// condition row. Entries, lines and options also go into another node of the same command (moved by the node they
-	// come from: BangoScripts request 12).
-	TFunction<void(int32, int32)> MoveEntry = Context.MoveEntry;
-	TFunction<bool(int32, int32, int32, int32, FString&)> MoveEntryStatement = Context.MoveEntryStatement;
-	const TFunction<bool(int32, UEdGraphNode*, int32, FString&)> MoveEntryToNode = Context.MoveEntryToNode;
-	const TWeakObjectPtr<UEdGraphNode> ThisNode = Context.GraphNode;
+	// The whole entry (its condition row and its lines) is one drag row (BangoScripts' SBangoEntryDragRow, which works
+	// out where things can go and moves them): dragged from its badge, background or grab handle, it's dropped above or
+	// below another entry (above the default only), into another node of the same command, onto the bare graph (a new
+	// node, it its one entry), or onto the trash at its left (removed). A line or option goes into it through its
+	// lines' gaps; over its condition row or padding, first (top half) or last (bottom half); anywhere over an empty
+	// entry, into the gap under its condition row. The default is never dragged.
 	const int32 StatementCount = Context.EntryStatements.IsValidIndex(Entry) ? Context.EntryStatements[Entry].Num() : 0;
 
 	TSharedRef<SWidget> Content = Header;
@@ -801,8 +796,8 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		// Under its condition row, always, a gap row: the place before its first line (where its first line goes, in an
 		// empty one), its drop gap drawn while a line is dragged, and its own insert here. Then its lines or options,
 		// indented (each with its gap row below it); their pins (an option's) on the node's right edge.
-		FBangoYapDropPlace FirstLine;
-		FirstLine.Kind = (uint8)FBangoYapRowDragOp::EKind::Statement;
+		FBangoEntryDropPlace FirstLine;
+		FirstLine.Kind = EBangoEntryDragKind::Statement;
 		FirstLine.Entry = Entry;
 		FirstLine.Index = 0;
 		const TSharedRef<TWeakPtr<SWidget>> EntryContent = MakeShared<TWeakPtr<SWidget>>();
@@ -819,7 +814,7 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 				SNew(SOverlay)
 				+ SOverlay::Slot()
 				[
-					SBangoYapDragRow::MakePlaceGap(Header, FirstLine, FBangoYapRowDragOp::EKind::Statement, Context.CommandName)
+					SBangoEntryDragRow::MakePlaceGap(Header, FirstLine, EBangoEntryDragKind::Statement, FBangoYapEditorStyle::GetDragStyle())
 				]
 				+ SOverlay::Slot()
 				[
@@ -844,142 +839,13 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		Content = Box;
 	}
 
-	return SNew(SBangoYapDragRow)
-		.bCanDrag(!bDefault && (bool)MoveEntry)
-		.Kind(FBangoYapRowDragOp::EKind::Entry)
+	return SNew(SBangoEntryDragRow)
+		.Kind(EBangoEntryDragKind::Entry)
+		.GraphNode(Context.GraphNode)
 		.Entry(Entry)
-		.StatementCount(StatementCount)
-		.NodeCommand(Context.CommandName)
-		.bCanLeaveNode(!bDefault && (bool)MoveEntryToNode)
-		// Dropped on the trash beside it while it's dragged: removed (with its lines or options; or its wire).
-		.OnTrash([RemoveEntry = Context.RemoveEntry, Entry]() { if (RemoveEntry) { RemoveEntry(Entry); } })
-		// Right-clicked (its condition row, or around its lines): the node's menu is for this entry (Insert Entry Block
-		// Above / Below, Delete Entry). A line right-clicked says so after this.
-		.OnRightClick([SetMenuTarget = Context.SetMenuTarget, Entry]() { if (SetMenuTarget) { SetMenuTarget(Entry, INDEX_NONE); } })
-		.MoveToNode([MoveEntryToNode, Entry](UEdGraphNode* ToNode, int32 ToEntry, int32 /*ToIndex*/, FString& OutError)
-		{
-			return MoveEntryToNode && MoveEntryToNode(Entry, ToNode, ToEntry, OutError);
-		})
-		// The first entry has a gap row above it too (the place before it); every entry has one below.
-		.bGapAbove(Entry == 0)
-		.ShowsDropPlace([Entry, bInRow, bDefault, LastMovable, StatementCount](const FBangoYapRowDragOp& Op, bool bAbove)
-		{
-			// A line or option: the places shown are its lines' own (an empty entry's is under its condition row).
-			if (Op.Kind == FBangoYapRowDragOp::EKind::Statement)
-			{
-				return false;
-			}
-			// An entry: as CanDrop.
-			if (bDefault && !bAbove)
-			{
-				return false;
-			}
-			if (!Op.bOverSourceNode)
-			{
-				return true;
-			}
-			int32 To = bAbove ? Entry : Entry + 1;
-			if (Op.Entry < To)
-			{
-				--To;
-			}
-			return FMath::Min(To, LastMovable) != Op.Entry;
-		})
+		.Style(FBangoYapEditorStyle::GetDragStyle())
 		.DragLabel(FText::Format(LOCTEXT("Drag_Entry", "Move entry {0}"), FText::AsNumber(Entry + 1)))
 		.MakeDragVisual(bDefault ? nullptr : MakeDragVisual(Context, Entry))
-		.CanDrop([Entry, bInRow, bDefault, LastMovable, StatementCount](const FBangoYapRowDragOp& Op, bool bAbove)
-		{
-			if (Op.Kind == FBangoYapRowDragOp::EKind::Statement)
-			{
-				// Over its condition row or padding (its lines take their own): first in it from its top half, last
-				// from its bottom half; anywhere over an empty entry, as its first line. Not where it already is.
-				if (!bInRow)
-				{
-					return false;
-				}
-				if (StatementCount == 0)
-				{
-					return true;
-				}
-				const bool bAlreadyThere = Op.bOverSourceNode && Op.Entry == Entry && (bAbove ? Op.Index == 0 : Op.Index == StatementCount - 1);
-				return !bAlreadyThere;
-			}
-			if (bDefault && !bAbove)
-			{
-				return false; // nothing goes below the default
-			}
-			if (!Op.bOverSourceNode)
-			{
-				return true; // from another node: anywhere above the default
-			}
-			// Where it would end up, counted without it: not where it is now.
-			int32 To = bAbove ? Entry : Entry + 1;
-			if (Op.Entry < To)
-			{
-				--To;
-			}
-			return FMath::Min(To, LastMovable) != Op.Entry;
-		})
-		.OnDrop([Entry, LastMovable, MoveEntry, MoveEntryStatement, ThisNode, StatementCount](const FBangoYapRowDragOp& Op, bool bAbove)
-		{
-			if (Op.Kind == FBangoYapRowDragOp::EKind::Statement && !Op.bOverSourceNode)
-			{
-				// A line or option from another node: first or last in this entry.
-				SBangoYapEntryStatements::MoveFromOtherNode(ThisNode.Get(), Entry, bAbove ? 0 : StatementCount, Op);
-				return;
-			}
-			if (!Op.bOverSourceNode)
-			{
-				// An entry from another node: here, above this entry or below it.
-				FString Error;
-				if (ThisNode.IsValid() && Op.MoveToNode && !Op.MoveToNode(ThisNode.Get(), bAbove ? Entry : Entry + 1, 0, Error) && !Error.IsEmpty())
-				{
-					FFieldWriter::ReportError(Error);
-				}
-				return;
-			}
-			if (Op.Kind == FBangoYapRowDragOp::EKind::Statement)
-			{
-				if (!MoveEntryStatement)
-				{
-					return;
-				}
-				// First in this entry, or last (counted without the moved one, if it's from this entry).
-				const int32 To = bAbove ? 0 : (Op.Entry == Entry ? StatementCount - 1 : StatementCount);
-				if (Op.Entry == Entry && Op.Index == To)
-				{
-					return;
-				}
-				FString Error;
-				if (!MoveEntryStatement(Op.Entry, Op.Index, Entry, To, Error) && !Error.IsEmpty())
-				{
-					FFieldWriter::ReportError(Error);
-				}
-				return;
-			}
-			if (!MoveEntry)
-			{
-				return;
-			}
-			int32 To = bAbove ? Entry : Entry + 1;
-			if (Op.Entry < To)
-			{
-				--To;
-			}
-			To = FMath::Clamp(To, 0, LastMovable);
-			if (To == Op.Entry)
-			{
-				return;
-			}
-			// MoveEntry swaps an entry with the next or the one before, so a move is a run of swaps, made one
-			// undoable change by this transaction (theirs join it).
-			const FScopedTransaction Transaction(LOCTEXT("MoveEntryTo", "Move Entry"));
-			const int32 Step = To > Op.Entry ? 1 : -1;
-			for (int32 At = Op.Entry; At != To; At += Step)
-			{
-				MoveEntry(At, Step);
-			}
-		})
 		[
 			Content
 		];
