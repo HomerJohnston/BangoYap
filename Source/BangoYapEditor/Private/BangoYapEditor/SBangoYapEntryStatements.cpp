@@ -2,25 +2,15 @@
 
 #include "BangoNodeDecorator.h"
 #include "BangoYapEditorStyle.h"
-#include "BangoYapFieldWriter.h"
-#include "BangoYapGraphNodeAccess.h"
 #include "BangoYapNodeFields.h"
-#include "EdGraph/EdGraphNode.h"
-#include "Editor.h"
 #include "Framework/Application/SlateApplication.h"
 #include "SBangoEntryDragRow.h"
 #include "SBangoYapLineRow.h"
-#include "ScopedTransaction.h"
 #include "Styling/AppStyle.h"
-#include "Styling/CoreStyle.h"
-#include "Widgets/Images/SImage.h"
-#include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
-#include "Widgets/SNullWidget.h"
 #include "Widgets/SOverlay.h"
-#include "Widgets/Text/STextBlock.h"
 
 #define LOCTEXT_NAMESPACE "BangoYapEditor"
 
@@ -44,28 +34,12 @@ void SBangoYapEntryStatements::Construct(const FArguments& InArgs, const FBangoN
 
 	Entry = InEntry;
 	bPrompt = Context.CommandName == TEXT("Prompt");
-	InsertEntryStatement = Context.InsertEntryStatement;
-	SetEntryStatementDisabled = Context.SetEntryStatementDisabled;
-
-	EntryDraws = Context.EntryDrawsStatements;
-	StatementCounts.SetNumZeroed(Context.EntryStatements.Num());
-	for (int32 Index = 0; Index < Context.EntryStatements.Num(); ++Index)
-	{
-		StatementCounts[Index] = Context.EntryStatements[Index].Num();
-	}
 
 	const TArray<TSharedPtr<FBangoNodeDecoratorContext>> NoStatements;
 	const TArray<TSharedPtr<FBangoNodeDecoratorContext>>& Statements = Context.EntryStatements.IsValidIndex(Entry) ? Context.EntryStatements[Entry] : NoStatements;
-	NewTarget = FindNewTarget(Context, Entry);
 
-	// Each statement's speaker as written, so a line inserted somewhere is said by the speaker of the line before it.
-	for (const TSharedPtr<FBangoNodeDecoratorContext>& Statement : Statements)
-	{
-		StatementTargets.Add(GetTargetText(Statement));
-	}
-
-	// The statements. Adding one is done with the + in the gap row below each (or in the one under the entry's
-	// condition row, for the first place: SBangoYapEntryRow, with MakeInsertAction).
+	// The statements. Adding one is done with the + BangoScripts' drag rows draw in the gap below each (and under the
+	// entry's condition row, for the first place); the decorator says what it adds (MakeNewStatementFor).
 	TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
 	for (int32 Index = 0; Index < Statements.Num(); ++Index)
 	{
@@ -115,28 +89,11 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 		Pin = SNew(SBox).WidthOverride(Bango::NodePins::EdgeInset * 2.0f);
 	}
 
-	// The controls, as Yap's fragment controls, hanging outside the node at its left while the node is selected: the grab handle, as tall as the row (moving is by dragging it by
-	// its top or bottom third; removing, by dropping it on the trash that shows beside it while it's dragged), with
-	// the disable toggle on its middle. Inserting is with the + in the gap rows (MakeInsertHere).
-	constexpr float IconSize = RowButtonSize;
-	constexpr float ButtonSize = RowButtonSize;
-	const TWeakPtr<SBangoYapEntryStatements> WeakThis = SharedThis(this);
-	const TSharedRef<SWidget> DisableToggle = MakeRowControl(bStatementDisabled ? TEXT("Icons.Hidden") : TEXT("Icons.Visible"),
-		bStatementDisabled ? LOCTEXT("Statement_Enable", "Enable") : LOCTEXT("Statement_Disable", "Disable (it's skipped)"),
-		[WeakThis, Index, bStatementDisabled]() { if (TSharedPtr<SBangoYapEntryStatements> This = WeakThis.Pin()) { This->SetDisabled(Index, !bStatementDisabled); } }, true, IconSize);
-	// From the controls to the statement: the gap outside the node, then the statement's indent inside it. Covered by
-	// the controls' holder, so the pointer can cross it without the controls going. The column is ButtonSize wide
-	// (the gap rows' + under it).
-	const float ControlsReach = ButtonSize + ControlsGap + StatementIndent;
-	TSharedPtr<SOverlay> RowOverlay;
-
 	// The line (its child-safe toggle replaces its whole text with SetNodeText, BangoScripts request 11).
 	const FBangoYapLineData LineData = FBangoYapLineData::FromContext(Statement);
-
-
 	const double FlashStart = FSlateApplication::Get().GetCurrentTime();
 
-	TSharedRef<SWidget> Row = SAssignNew(RowOverlay, SOverlay)
+	TSharedRef<SWidget> Row = SNew(SOverlay)
 		+ SOverlay::Slot()
 		[
 			SNew(SBorder)
@@ -191,50 +148,19 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 			})
 		];
 
-	// The controls, outside the node at its left (as Yap's: an overlay slot with a negative left padding; a graph
-	// node doesn't clip its children, so they're drawn and clicked out there).
-	const TWeakPtr<SOverlay> WeakRow = RowOverlay;
-	RowOverlay->AddSlot()
-	.HAlign(HAlign_Left)
-	.VAlign(VAlign_Fill)
-	.Padding(-ControlsReach, 0, 0, 0)
-	[
-		SNew(SBorder)
-		.BorderImage(FAppStyle::GetNoBrush())
-		.Padding(FMargin(0, 0, ControlsGap + StatementIndent, 0))
-		.Cursor(EMouseCursor::Default)
-		.Visibility_Lambda([WeakRow]()
-		{
-			// Shown while the node is selected (as Yap's); not while a game plays in the editor (as Yap's).
-			const TSharedPtr<SOverlay> Pinned = WeakRow.Pin();
-			const bool bPlaying = GEditor && GEditor->PlayWorld;
-			const bool bShown = Pinned.IsValid() && BangoYapGraphNodeAccess::IsOwningNodeSelected(Pinned);
-			return bShown && !bPlaying ? EVisibility::Visible : EVisibility::Collapsed;
-		})
-		[
-			SNew(SBox)
-			.WidthOverride(ButtonSize)
-			.Padding(0, 8, 0, 8)
-			[
-				SBangoEntryDragRow::MakeGrip(WeakRow, bPrompt ? LOCTEXT("Grip_Option", "Drag to move the option") : LOCTEXT("Grip_Line", "Drag to move the line"), /*bFullHeight*/ true,
-					DisableToggle, IconSize, FBangoYapEditorStyle::GetDragStyle())
-			]
-		]
-	];
-
 	// Dragged (from its background or grab handle) by BangoScripts' row drag, which works out where it can go and
 	// moves it: within its entry, into another drawn in its row, into another node whose entries hold it, onto the
 	// bare graph (a node of its own), or onto the trash at its left (removed). A line or option dropped on it goes
 	// above or below it. Right-clicked, it tells the node its menu is for it (Insert Entry Block Above / Below split
-	// the entry here; Delete Entry).
+	// the entry here; Delete Entry). It draws the controls outside the node at its left, while the node is selected
+	// (its grab handle, with its disable toggle on its middle), and the insert-here + in its gap below.
 	return SNew(SBangoEntryDragRow)
 		.Kind(EBangoEntryDragKind::Statement)
 		.GraphNode(Context.GraphNode)
 		.Entry(Entry)
 		.Index(Index)
 		.Style(FBangoYapEditorStyle::GetDragStyle())
-		// Its gap row below it, with an insert here (after it); the one above the first is under the condition row.
-		.GapBelow(MakeInsertHere(Index + 1))
+		.GripToolTip(bPrompt ? LOCTEXT("Grip_Option", "Drag to move the option") : LOCTEXT("Grip_Line", "Drag to move the line"))
 		.DragLabel(bPrompt ? LOCTEXT("Drag_Option", "Move option") : LOCTEXT("Drag_Line", "Move line"))
 		.MakeDragVisual([LineData]() -> TSharedRef<SWidget>
 		{
@@ -247,79 +173,6 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 		[
 			Row
 		];
-}
-
-TSharedRef<SWidget> SBangoYapEntryStatements::MakeInsertHere(int32 At)
-{
-	const TWeakPtr<SBangoYapEntryStatements> WeakThis = SharedThis(this);
-	const TCHAR* InsertCommand = bPrompt ? TEXT("AddPrompt") : TEXT("Say");
-	return MakeInsertHereRow([WeakThis]() { return StaticCastSharedPtr<SWidget>(WeakThis.Pin()); }, bPrompt,
-		[WeakThis, InsertCommand, At]() { if (TSharedPtr<SBangoYapEntryStatements> This = WeakThis.Pin()) { This->Insert(InsertCommand, At); } });
-}
-
-TSharedRef<SWidget> SBangoYapEntryStatements::MakeInsertHereRow(TFunction<TSharedPtr<SWidget>()> GetOwner, bool bInPrompt, TFunction<void()> OnInsert)
-{
-	// Its + InsertButtonHeight tall and centred on the gap (negative padding: it asks for no room, and a graph node
-	// doesn't clip), in the grab handles' column.
-	constexpr float ButtonSize = RowButtonSize;
-	const float RowGapSpace = FBangoYapEditorStyle::GetDragStyle().RowGapSpace;
-	const float Overhang = (InsertButtonHeight - RowGapSpace) * 0.5f;
-	return SNew(SBox)
-		.HeightOverride(RowGapSpace)
-		[
-			SNew(SOverlay)
-			+ SOverlay::Slot()
-			.HAlign(HAlign_Left)
-			.VAlign(VAlign_Fill)
-			.Padding(-(ButtonSize + ControlsGap + StatementIndent), -Overhang, 0, -Overhang)
-			[
-				SNew(SBox)
-				.WidthOverride(ButtonSize)
-				.HeightOverride(InsertButtonHeight)
-				.Visibility_Lambda([GetOwner]()
-				{
-					const TSharedPtr<SWidget> Owner = GetOwner ? GetOwner() : nullptr;
-					const bool bPlaying = GEditor && GEditor->PlayWorld;
-					const bool bShown = Owner.IsValid() && BangoYapGraphNodeAccess::IsOwningNodeSelected(Owner);
-					return bShown && !bPlaying && !FSlateApplication::Get().IsDragDropping() ? EVisibility::Visible : EVisibility::Hidden;
-				})
-				[
-					MakeRowControl(TEXT("Icons.Plus"), bInPrompt ? LOCTEXT("Statement_InsertHereOption", "Insert an option here") : LOCTEXT("Statement_InsertHere", "Insert a line here"),
-						[OnInsert]() { if (OnInsert) { OnInsert(); } }, (bool)OnInsert,
-						InsertButtonHeight, FMargin(0))
-				]
-			]
-		];
-}
-
-TSharedRef<SWidget> SBangoYapEntryStatements::MakeRowControl(const FName& Icon, const FText& ToolTipText, TFunction<void()> OnClicked, bool bEnabled, float IconSize, const FMargin& ContentPadding)
-{
-	// Clicking one selects its node first (as Yap's), so the controls stay shown while the node is drawn again
-	// after the change, the pointer no longer over the new row until it moves.
-	TSharedPtr<SButton> Button;
-	SAssignNew(Button, SButton)
-		.Cursor(EMouseCursor::Default)
-		.ButtonStyle(FBangoYapEditorStyle::Get(), FBangoYapEditorStyle::ButtonStyle_RowControls)
-		.ContentPadding(0)
-		.HAlign(HAlign_Center)
-		.VAlign(VAlign_Center)
-		.IsEnabled(bEnabled)
-		.ToolTipText(ToolTipText)
-		[
-			SNew(SImage)
-			.Image(FAppStyle::GetBrush(Icon))
-			.DesiredSizeOverride(FVector2D(IconSize, IconSize))
-			.ColorAndOpacity(FSlateColor::UseForeground())
-		];
-
-	const TWeakPtr<SButton> WeakButton = Button;
-	Button->SetOnClicked(FOnClicked::CreateLambda([OnClicked, WeakButton]()
-	{
-		BangoYapGraphNodeAccess::SelectOwningNode(WeakButton.Pin());
-		OnClicked();
-		return FReply::Handled();
-	}));
-	return Button.ToSharedRef();
 }
 
 FString SBangoYapEntryStatements::FindNewTarget(const FBangoNodeDecoratorContext& Context, int32 InEntry)
@@ -362,73 +215,27 @@ FString SBangoYapEntryStatements::MakeStatementText(const TCHAR* Command, const 
 	return FString::Printf(TEXT("%s Say(%s)"), *Speaker, *Text);
 }
 
-TFunction<void()> SBangoYapEntryStatements::MakeInsertAction(const FBangoNodeDecoratorContext& Context, int32 InEntry, int32 At)
+FString SBangoYapEntryStatements::MakeNewStatementFor(const FBangoNodeDecoratorContext& Context, int32 InEntry, int32 Index)
 {
-	if (!Context.InsertEntryStatement)
-	{
-		return nullptr;
-	}
-	// Everything taken now: the context is gone by the time it's clicked.
+	using namespace BangoYapEntryStatementsPrivate;
+	// A line (an option, in a Prompt) with a new line ID, said by the speaker of the statement before it, else the one
+	// after it, else the nearest in the node.
 	const TCHAR* Command = Context.CommandName == TEXT("Prompt") ? TEXT("AddPrompt") : TEXT("Say");
-	const int32 Count = Context.EntryStatements.IsValidIndex(InEntry) ? Context.EntryStatements[InEntry].Num() : 0;
-	const int32 Before = At == INDEX_NONE ? Count : FMath::Clamp(At, 0, Count);
-	const FString Target = FindNewTarget(Context, InEntry);
-	TFunction<bool(int32, int32, const FString&, FString&)> Insert = Context.InsertEntryStatement;
-	return [Insert, InEntry, Before, Target, Command]()
+	FString Target;
+	if (Context.EntryStatements.IsValidIndex(InEntry))
 	{
-		FString Error;
-		Report(Insert(InEntry, Before, MakeStatementText(Command, Target), Error), Error);
-	};
-}
-
-FString SBangoYapEntryStatements::MakeNewStatement(const TCHAR* Command, int32 Index) const
-{
-	// Said by the speaker of the statement before it, else the one after it, else the nearest in the node.
-	FString Target = StatementTargets.IsValidIndex(Index - 1) ? StatementTargets[Index - 1] : FString();
-	if (Target.IsEmpty() && StatementTargets.IsValidIndex(Index))
-	{
-		Target = StatementTargets[Index];
+		const TArray<TSharedPtr<FBangoNodeDecoratorContext>>& Statements = Context.EntryStatements[InEntry];
+		Target = Statements.IsValidIndex(Index - 1) ? GetTargetText(Statements[Index - 1]) : FString();
+		if (Target.IsEmpty() && Statements.IsValidIndex(Index))
+		{
+			Target = GetTargetText(Statements[Index]);
+		}
 	}
 	if (Target.IsEmpty())
 	{
-		Target = NewTarget;
+		Target = FindNewTarget(Context, InEntry);
 	}
 	return MakeStatementText(Command, Target);
-}
-
-void SBangoYapEntryStatements::Insert(const TCHAR* Command, int32 Index)
-{
-	if (!InsertEntryStatement)
-	{
-		return;
-	}
-	// Kept alive while the node is drawn again.
-	const TSharedRef<SWidget> Self = AsShared();
-	FString Error;
-	const int32 Count = StatementCounts.IsValidIndex(Entry) ? StatementCounts[Entry] : 0;
-	const int32 At = FMath::Clamp(Index, 0, Count);
-	// Clicking selects the node (as the row controls do), so they stay shown on the node drawn again.
-	BangoYapGraphNodeAccess::SelectOwningNode(Self);
-	Report(InsertEntryStatement(Entry, At, MakeNewStatement(Command, At), Error), Error);
-}
-
-void SBangoYapEntryStatements::SetDisabled(int32 Index, bool bDisabled)
-{
-	if (!SetEntryStatementDisabled)
-	{
-		return;
-	}
-	const TSharedRef<SWidget> Self = AsShared();
-	FString Error;
-	Report(SetEntryStatementDisabled(Entry, Index, bDisabled, Error), Error);
-}
-
-void SBangoYapEntryStatements::Report(bool bDone, const FString& Error)
-{
-	if (!bDone && !Error.IsEmpty())
-	{
-		FFieldWriter::ReportError(Error);
-	}
 }
 
 #undef LOCTEXT_NAMESPACE

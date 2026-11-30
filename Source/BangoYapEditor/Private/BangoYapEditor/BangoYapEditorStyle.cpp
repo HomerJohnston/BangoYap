@@ -161,6 +161,14 @@ const FBangoEntryDragStyle& FBangoYapEditorStyle::GetDragStyle()
 		Style.TrashColor = BangoYapColor::DarkGray;
 		Style.TrashOverColor = BangoYapColor::Red;
 		Style.TrashIconColor = BangoYapColor::LightGray;
+		// The rows' controls outside the node: Yap's fragment-controls buttons, the icon filling them (16 px, 2 px
+		// apart, 6 px from the node's edge; the + 12 px tall; a line's column 8 px in from its top and bottom; the
+		// statements indented 12: the style's defaults).
+		Style.ControlButtonStyle = &Get().GetWidgetStyle<FButtonStyle>(ButtonStyle_RowControls);
+		Style.EnabledIcon = FAppStyle::GetBrush("Icons.Visible");
+		Style.DisabledIcon = FAppStyle::GetBrush("Icons.Hidden");
+		Style.InsertIcon = FAppStyle::GetBrush("Icons.Plus");
+		Style.ControlIconColor = FSlateColor::UseForeground();
 		// Anything left null (the grip and trash icons, the dragged copy's backing) is the editor's.
 		return Style.WithDefaults();
 	}();

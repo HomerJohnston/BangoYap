@@ -2,6 +2,7 @@
 
 #include "BangoYapNodeFields.h"
 #include "SBangoYapBlockHeader.h"
+#include "SBangoYapEntryStatements.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SNullWidget.h"
 
@@ -80,6 +81,19 @@ bool FBangoYapBlockDecorator::DrawsEntryStatements(const FBangoNodeDecoratorCont
 bool FBangoYapBlockDecorator::ShowsEntriesMenu(const FBangoNodeDecoratorContext& Context) const
 {
 	return !(Context.CommandName == TEXT("Speech") || Context.CommandName == TEXT("Prompt"));
+}
+
+FString FBangoYapBlockDecorator::MakeNewStatement(const FBangoNodeDecoratorContext& Context, int32 Entry, int32 Index) const
+{
+	const bool bHoldsLines = Context.CommandName == TEXT("Speech") || Context.CommandName == TEXT("Prompt");
+	return bHoldsLines ? SBangoYapEntryStatements::MakeNewStatementFor(Context, Entry, Index) : FString();
+}
+
+FText FBangoYapBlockDecorator::GetInsertStatementTooltip(const FBangoNodeDecoratorContext& Context, int32 Entry, int32 Index) const
+{
+	return Context.CommandName == TEXT("Prompt")
+		? NSLOCTEXT("BangoYapEditor", "Statement_InsertHereOption", "Insert an option here")
+		: NSLOCTEXT("BangoYapEditor", "Statement_InsertHere", "Insert a line here");
 }
 
 bool FBangoYapBlockDecorator::HidesField(const FBangoNodeDecoratorContext& Context, int32 FieldIndex) const

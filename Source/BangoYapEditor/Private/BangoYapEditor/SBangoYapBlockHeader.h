@@ -125,10 +125,12 @@ public:
 	static TSharedRef<SWidget> MakeRowsArea(const struct FBangoNodeDecoratorContext& Context);
 
 	/**
-	 * Entry Entry's row, the rows area's whole width: the badge and condition (an SBangoYapEntryRow), with, while the node is selected,
-	 * a button to disable the entry, its grab handle (dragged onto the trash beside it, it's removed), and its pin at the right end, on the node's edge; then, for an
-	 * entry drawn in its row, its lines or options (SBangoYapEntryStatements), each option's pin on the edge too. An
-	 * entry drawn in its row has nothing wired to its own pin, so it's placed but hidden.
+	 * Entry Entry's row, the rows area's whole width, in one of BangoScripts' drag rows (SBangoEntryDragRow): the badge
+	 * and condition (an SBangoYapEntryRow) with its pin at the right end, on the node's edge, as the drag row's header
+	 * (it puts the entry's controls on it, outside the node: its disable toggle and grab handle); then, for an entry
+	 * drawn in its row, the place before its first line (MakeFirstStatementGap) and its lines or options
+	 * (SBangoYapEntryStatements), each option's pin on the edge too. An entry drawn in its row has nothing wired to its
+	 * own pin, so it's placed but hidden.
 	 */
 	static TSharedRef<SWidget> MakeRow(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
 

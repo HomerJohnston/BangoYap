@@ -32,6 +32,13 @@ public:
 	 * their rows call SetMenuTarget) stay.
 	 */
 	virtual bool ShowsEntriesMenu(const FBangoNodeDecoratorContext& Context) const override;
+	/**
+	 * What the insert-here + (BangoScripts' drag rows draw it) adds in a Speech's or Prompt's entry: a line (Say) or an
+	 * option (AddPrompt) with a new line ID, said by the speaker of the statement before it, else after it, else the
+	 * nearest (SBangoYapEntryStatements::MakeNewStatementFor). Nothing for other commands.
+	 */
+	virtual FString MakeNewStatement(const FBangoNodeDecoratorContext& Context, int32 Entry, int32 Index) const override;
+	virtual FText GetInsertStatementTooltip(const FBangoNodeDecoratorContext& Context, int32 Entry, int32 Index) const override;
 
 	/** The commands drawn this way. */
 	static const TArray<FString>& GetCommandNames();

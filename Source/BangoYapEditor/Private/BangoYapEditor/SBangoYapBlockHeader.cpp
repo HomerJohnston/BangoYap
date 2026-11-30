@@ -4,14 +4,10 @@
 #include "BangoYapEditorStyle.h"
 #include "BangoYapLineTiming.h"
 #include "BangoYapFieldWriter.h"
-#include "BangoYapGraphNodeAccess.h"
 #include "SBangoEntryDragRow.h"
 #include "SBangoYapEntryStatements.h"
 #include "SBangoYapLineRow.h"
-#include "ScopedTransaction.h"
 #include "SBangoYapLineSettings.h"
-#include "EdGraph/EdGraphNode.h"
-#include "Editor.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Styling/AppStyle.h"
 #include "Styling/CoreStyle.h"
@@ -677,23 +673,8 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		? Context.MakePinWidget(bDefault ? Bango::NodePins::Default : Bango::NodePins::Entry(Entry))
 		: SNullWidget::NullWidget;
 
-	// The entry's buttons, shown while the node is selected.
-	TSharedRef<SHorizontalBox> Tools = SNew(SHorizontalBox);
-	if (Context.SetEntryDisabled)
-	{
-		TFunction<void(int32, bool)> SetEntryDisabled = Context.SetEntryDisabled;
-		Tools->AddSlot().AutoWidth().Padding(Tools->NumSlots() > 1 ? SBangoYapEntryStatements::RowButtonSpacing : 0.0f, 0, 0, 0)
-		[
-			SBangoYapEntryStatements::MakeRowControl(bEntryDisabled ? TEXT("Icons.Hidden") : TEXT("Icons.Visible"),
-				bEntryDisabled ? LOCTEXT("Entry_Enable", "Enable the entry") : LOCTEXT("Entry_Disable", "Disable the entry (it's left out)"),
-				[SetEntryDisabled, Entry, bEntryDisabled]() { SetEntryDisabled(Entry, !bEntryDisabled); }, true, SBangoYapEntryStatements::RowButtonSize)
-		];
-	}
-
-	// The entry's controls hang outside the node at its left, as a statement's do (Yap's fragment controls), in a
-	// row: the condition row is short. Its holder covers the gap to the node, so the pointer can cross it.
-	TSharedPtr<SOverlay> ConditionRow;
-	const TSharedRef<SWidget> Header = SAssignNew(ConditionRow, SOverlay)
+	// The condition row (BangoScripts' drag row puts the entry's controls on it, outside the node: Header below).
+	const TSharedRef<SWidget> Header = SNew(SOverlay)
 		+ SOverlay::Slot()
 		[
 			SNew(SHorizontalBox)
@@ -715,111 +696,26 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 				]
 			]
 		];
-	const TWeakPtr<SOverlay> WeakRow = ConditionRow;
-	// The controls end where a line's do: their right edge (the grab handle's) ControlsGap left of the node's
-	// border, which is EdgeInset in from the rows area's left (where this row starts). Their size is a line's (each
-	// control, and the grab handle, RowButtonSize wide, RowButtonSpacing between them), so where they go doesn't hang
-	// on a guess.
-	const float ControlsGap = SBangoYapEntryStatements::ControlsGap - Bango::NodePins::EdgeInset;
-	constexpr float ControlSize = SBangoYapEntryStatements::RowButtonSize;
-	constexpr float ControlSpacing = SBangoYapEntryStatements::RowButtonSpacing;
-	const int32 ControlCount = Tools->NumSlots();
-	const float ToolsWidth = ControlCount * ControlSize + FMath::Max(0, ControlCount - 1) * ControlSpacing;
-	{
-		// And a grab handle right of them (not for the default, which stays last).
-		constexpr float GripGap = ControlSpacing;
-		const float GripRoom = bDefault ? 0.0f : ControlSize + GripGap;
-		const float ControlsWidth = ToolsWidth + GripRoom;
-		// In a holder HoverMargin wider than them each side, and on to this row on the right, so the pointer stays over
-		// the row or the holder all the way across. Not taller than them: the condition row is about as tall as they
-		// are, and a taller holder would squash them.
-		constexpr float HoverMargin = 6.0f;
-		const float ControlsLeft = ControlsWidth + ControlsGap;
-		const float Reach = ControlsLeft + HoverMargin;
-		ConditionRow->AddSlot()
-		.HAlign(HAlign_Left)
-		.VAlign(VAlign_Center)
-		.Padding(-Reach, 0, 0, 0)
-		[
-			SNew(SBorder)
-			.BorderImage(FAppStyle::GetNoBrush())
-			.Padding(FMargin(HoverMargin, 0, FMath::Max(0.0f, ControlsLeft - ControlsWidth) + HoverMargin, 0))
-			.Cursor(EMouseCursor::Default)
-			.Visibility_Lambda([WeakRow]()
-			{
-				// Shown while the node is selected (clicking one selects it, as Yap's); not while a game plays in the editor.
-				const TSharedPtr<SOverlay> Pinned = WeakRow.Pin();
-				const bool bPlaying = GEditor && GEditor->PlayWorld;
-				const bool bShown = Pinned.IsValid() && BangoYapGraphNodeAccess::IsOwningNodeSelected(Pinned);
-				return bShown && !bPlaying ? EVisibility::Visible : EVisibility::Collapsed;
-			})
-			[
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot()
-				.AutoWidth()
-				[
-					SNew(SBox)
-					.WidthOverride(ToolsWidth)
-					[
-						Tools
-					]
-				]
-				// The grab handle drawn as a line's: a dark bar as tall as the controls, the grip in its middle.
-				+ SHorizontalBox::Slot()
-				.AutoWidth()
-				.VAlign(VAlign_Fill)
-				.Padding(bDefault ? 0.0f : GripGap, 0, 0, 0)
-				[
-					bDefault ? SNullWidget::NullWidget : StaticCastSharedRef<SWidget>(SNew(SBox)
-						.WidthOverride(ControlSize)
-						[
-							SBangoEntryDragRow::MakeGrip(WeakRow, LOCTEXT("Grip_Entry", "Drag to move the entry"), /*bFullHeight*/ true,
-								nullptr, 16.0f, FBangoYapEditorStyle::GetDragStyle())
-						])
-				]
-			]
-		];
-	}
-
 	// The whole entry (its condition row and its lines) is one drag row (BangoScripts' SBangoEntryDragRow, which works
 	// out where things can go and moves them): dragged from its badge, background or grab handle, it's dropped above or
 	// below another entry (above the default only), into another node of the same command, onto the bare graph (a new
-	// node, it its one entry), or onto the trash at its left (removed). A line or option goes into it through its
+	// node, with it as its one entry), or onto the trash at its left (removed). A line or option goes into it through its
 	// lines' gaps; over its condition row or padding, first (top half) or last (bottom half); anywhere over an empty
 	// entry, into the gap under its condition row. The default is never dragged.
 	const int32 StatementCount = Context.EntryStatements.IsValidIndex(Entry) ? Context.EntryStatements[Entry].Num() : 0;
 
-	TSharedRef<SWidget> Content = Header;
+	// Under its condition row (for an entry drawn in its row): always, the place before its first line (where its
+	// first line goes, in an empty one: its drop gap, and an insert-here +), then its lines or options, indented (each
+	// with its gap row and + below it); their pins (an option's) on the node's right edge.
+	TSharedRef<SWidget> Content = SNullWidget::NullWidget;
 	if (bInRow)
 	{
-		// Under its condition row, always, a gap row: the place before its first line (where its first line goes, in an
-		// empty one), its drop gap drawn while a line is dragged, and its own insert here. Then its lines or options,
-		// indented (each with its gap row below it); their pins (an option's) on the node's right edge.
-		FBangoEntryDropPlace FirstLine;
-		FirstLine.Kind = EBangoEntryDragKind::Statement;
-		FirstLine.Entry = Entry;
-		FirstLine.Index = 0;
-		const TSharedRef<TWeakPtr<SWidget>> EntryContent = MakeShared<TWeakPtr<SWidget>>();
 		const TSharedRef<SVerticalBox> Box = SNew(SVerticalBox)
-			+ SVerticalBox::Slot()
-			.AutoHeight()
-			[
-				Header
-			]
 			+ SVerticalBox::Slot()
 			.AutoHeight()
 			.Padding(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 2.0f, StatementCount == 0 ? Bango::NodePins::EdgeInset : 0.0f, StatementCount == 0 ? 2.0f : 0.0f)
 			[
-				SNew(SOverlay)
-				+ SOverlay::Slot()
-				[
-					SBangoEntryDragRow::MakePlaceGap(Header, FirstLine, EBangoEntryDragKind::Statement, FBangoYapEditorStyle::GetDragStyle())
-				]
-				+ SOverlay::Slot()
-				[
-					SBangoYapEntryStatements::MakeInsertHereRow([EntryContent]() { return EntryContent->Pin(); }, Context.CommandName == TEXT("Prompt"),
-						SBangoYapEntryStatements::MakeInsertAction(Context, Entry, 0))
-				]
+				SBangoEntryDragRow::MakeFirstStatementGap(Header, Context.GraphNode, Entry, FBangoYapEditorStyle::GetDragStyle())
 			];
 		if (StatementCount > 0)
 		{
@@ -834,7 +730,6 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 				]
 			];
 		}
-		*EntryContent = Box;
 		Content = Box;
 	}
 
@@ -845,6 +740,10 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		.Style(FBangoYapEditorStyle::GetDragStyle())
 		.DragLabel(FText::Format(LOCTEXT("Drag_Entry", "Move entry {0}"), FText::AsNumber(Entry + 1)))
 		.MakeDragVisual(bDefault ? nullptr : MakeDragVisual(Context, Entry))
+		// Its condition row, with the entry's controls on it, outside the node (shown while the node is selected): its
+		// disable toggle and grab handle (none on the default).
+		.Header(Header)
+		.GripToolTip(LOCTEXT("Grip_Entry", "Drag to move the entry"))
 		[
 			Content
 		];
