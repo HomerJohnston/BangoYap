@@ -125,7 +125,7 @@ public:
 	static TSharedRef<SWidget> MakeRowsArea(const struct FBangoNodeDecoratorContext& Context);
 
 	/**
-	 * Entry Entry's row, the rows area's whole width: the badge and condition (an SBangoYapEntryRow), with, on hover,
+	 * Entry Entry's row, the rows area's whole width: the badge and condition (an SBangoYapEntryRow), with, while the node is selected,
 	 * a button to disable the entry, its grab handle (dragged onto the trash beside it, it's removed), and its pin at the right end, on the node's edge; then, for an
 	 * entry drawn in its row, its lines or options (SBangoYapEntryStatements), each option's pin on the edge too. An
 	 * entry drawn in its row has nothing wired to its own pin, so it's placed but hidden.

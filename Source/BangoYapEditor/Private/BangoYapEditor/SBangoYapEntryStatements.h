@@ -10,7 +10,7 @@ struct FBangoNodeDecoratorContext;
 /**
  * The lines or options of one entry of a Speech or Prompt, drawn in the entry's row (Bango v0.143,
  * IBangoNodeDecorator::DrawsEntryStatements) rather than as nodes wired from its pin: each statement is an
- * SBangoYapLineRow, as its own node would be (it edits the line in place), with, on hover (or while the node is selected),
+ * SBangoYapLineRow, as its own node would be (it edits the line in place), with, while the node is selected,
  * buttons hanging outside the node at its left (as Yap's fragment controls): the grab
  * handle, as tall as the row, with the disable toggle on its middle (moving is by dragging its top or bottom third; dropping it on the trash that shows at its left while it's dragged removes it). Below each statement is a gap
  * row, each with its own + (insert here) under the grab handles; an AddPrompt's output pin (to its
@@ -51,10 +51,10 @@ public:
 
 	/**
 	 * A gap row (RowGapSpace tall) with its insert here: a + outside the node at the left, under the statements' grab
-	 * handles (the row it's put in starts where the statements do), that calls OnInsert. Shown while the pointer's over
-	 * the widget GetHoverOwner gives, or its node is selected; not while a row's dragged, nor while a game plays.
+	 * handles (the row it's put in starts where the statements do), that calls OnInsert. Shown while the node the widget
+	 * GetOwner gives is in is selected; not while a row's dragged, nor while a game plays.
 	 */
-	static TSharedRef<SWidget> MakeInsertHereRow(TFunction<TSharedPtr<SWidget>()> GetHoverOwner, bool bInPrompt, TFunction<void()> OnInsert);
+	static TSharedRef<SWidget> MakeInsertHereRow(TFunction<TSharedPtr<SWidget>()> GetOwner, bool bInPrompt, TFunction<void()> OnInsert);
 
 	/** Must be made in MakeRowsArea (the statements' pins are placed there, at the rows' right ends: the node's edge). */
 	void Construct(const FArguments& InArgs, const FBangoNodeDecoratorContext& Context, int32 InEntry);

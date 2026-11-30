@@ -115,8 +115,7 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 		Pin = SNew(SBox).WidthOverride(Bango::NodePins::EdgeInset * 2.0f);
 	}
 
-	// The controls, as Yap's fragment controls, hanging outside the node at its left while the pointer's over the
-	// statement (or them), or the node is selected: the grab handle, as tall as the row (moving is by dragging it by
+	// The controls, as Yap's fragment controls, hanging outside the node at its left while the node is selected: the grab handle, as tall as the row (moving is by dragging it by
 	// its top or bottom third; removing, by dropping it on the trash that shows beside it while it's dragged), with
 	// the disable toggle on its middle. Inserting is with the + in the gap rows (MakeInsertHere).
 	constexpr float IconSize = RowButtonSize;
@@ -206,11 +205,10 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeStatement(const FBangoNodeDeco
 		.Cursor(EMouseCursor::Default)
 		.Visibility_Lambda([WeakRow]()
 		{
-			// Shown while the node is selected (as Yap's), or while the pointer's over the statement or the controls
-			// (they're in its overlay); not while a game plays in the editor (as Yap's).
+			// Shown while the node is selected (as Yap's); not while a game plays in the editor (as Yap's).
 			const TSharedPtr<SOverlay> Pinned = WeakRow.Pin();
 			const bool bPlaying = GEditor && GEditor->PlayWorld;
-			const bool bShown = Pinned.IsValid() && (Pinned->IsHovered() || BangoYapGraphNodeAccess::IsOwningNodeSelected(Pinned));
+			const bool bShown = Pinned.IsValid() && BangoYapGraphNodeAccess::IsOwningNodeSelected(Pinned);
 			return bShown && !bPlaying ? EVisibility::Visible : EVisibility::Collapsed;
 		})
 		[
@@ -259,7 +257,7 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeInsertHere(int32 At)
 		[WeakThis, InsertCommand, At]() { if (TSharedPtr<SBangoYapEntryStatements> This = WeakThis.Pin()) { This->Insert(InsertCommand, At); } });
 }
 
-TSharedRef<SWidget> SBangoYapEntryStatements::MakeInsertHereRow(TFunction<TSharedPtr<SWidget>()> GetHoverOwner, bool bInPrompt, TFunction<void()> OnInsert)
+TSharedRef<SWidget> SBangoYapEntryStatements::MakeInsertHereRow(TFunction<TSharedPtr<SWidget>()> GetOwner, bool bInPrompt, TFunction<void()> OnInsert)
 {
 	// Its + InsertButtonHeight tall and centred on the gap (negative padding: it asks for no room, and a graph node
 	// doesn't clip), in the grab handles' column.
@@ -278,11 +276,11 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeInsertHereRow(TFunction<TShare
 				SNew(SBox)
 				.WidthOverride(ButtonSize)
 				.HeightOverride(InsertButtonHeight)
-				.Visibility_Lambda([GetHoverOwner]()
+				.Visibility_Lambda([GetOwner]()
 				{
-					const TSharedPtr<SWidget> Owner = GetHoverOwner ? GetHoverOwner() : nullptr;
+					const TSharedPtr<SWidget> Owner = GetOwner ? GetOwner() : nullptr;
 					const bool bPlaying = GEditor && GEditor->PlayWorld;
-					const bool bShown = Owner.IsValid() && (Owner->IsHovered() || BangoYapGraphNodeAccess::IsOwningNodeSelected(Owner));
+					const bool bShown = Owner.IsValid() && BangoYapGraphNodeAccess::IsOwningNodeSelected(Owner);
 					return bShown && !bPlaying && !FSlateApplication::Get().IsDragDropping() ? EVisibility::Visible : EVisibility::Hidden;
 				})
 				[

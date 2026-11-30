@@ -677,7 +677,7 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		? Context.MakePinWidget(bDefault ? Bango::NodePins::Default : Bango::NodePins::Entry(Entry))
 		: SNullWidget::NullWidget;
 
-	// The entry's buttons, shown while the pointer's over its condition row.
+	// The entry's buttons, shown while the node is selected.
 	TSharedRef<SHorizontalBox> Tools = SNew(SHorizontalBox);
 	if (Context.SetEntryDisabled)
 	{
@@ -747,11 +747,10 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 			.Cursor(EMouseCursor::Default)
 			.Visibility_Lambda([WeakRow]()
 			{
-				// Shown while the node is selected (clicking one selects it, as Yap's), or while the pointer's over the
-				// condition row or the controls; not while a game plays in the editor.
+				// Shown while the node is selected (clicking one selects it, as Yap's); not while a game plays in the editor.
 				const TSharedPtr<SOverlay> Pinned = WeakRow.Pin();
 				const bool bPlaying = GEditor && GEditor->PlayWorld;
-				const bool bShown = Pinned.IsValid() && (Pinned->IsHovered() || BangoYapGraphNodeAccess::IsOwningNodeSelected(Pinned));
+				const bool bShown = Pinned.IsValid() && BangoYapGraphNodeAccess::IsOwningNodeSelected(Pinned);
 				return bShown && !bPlaying ? EVisibility::Visible : EVisibility::Collapsed;
 			})
 			[
