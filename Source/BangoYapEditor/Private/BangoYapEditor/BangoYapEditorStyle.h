@@ -47,8 +47,6 @@ public:
 	static const FName Icon_AudioTime;
 	static const FName Icon_Timer;
 	static const FName Icon_CrossX;
-	/** Yap's Icon_Baby: the child-safe toggle. */
-	static const FName Icon_Baby;
 	/** Yap's project-settings icon (FAppStyle's), which its editor uses for "use the default". */
 	static const FName Icon_Default;
 	/** The time bar's pieces (Yap's): speech, negative padding, positive padding, and the playback marker. */

@@ -28,8 +28,6 @@ using namespace BangoYapEditor;
 void SBangoYapCharacterPicker::Construct(const FArguments& InArgs)
 {
 	Current = InArgs._Current;
-	CurrentChoice = InArgs._CurrentChoice;
-	bDirectedAt = InArgs._bDirectedAt;
 	OnPicked = InArgs._OnPicked;
 	OnScriptCommitted = InArgs._OnScriptCommitted;
 
@@ -40,31 +38,13 @@ void SBangoYapCharacterPicker::Construct(const FArguments& InArgs)
 	.Padding(4)
 	[
 		SAssignNew(SearchBox, SSearchBox)
-		.HintText(LOCTEXT("Picker_Search", "Search characters"))
+		.HintText(LOCTEXT("Picker_Search", "Search speakers"))
 		.OnTextChanged_Lambda([this](const FText& Text)
 		{
 			Filter = Text.ToString();
 			RefreshList();
 		})
 	];
-
-	if (bDirectedAt)
-	{
-		Box->AddSlot()
-		.AutoHeight()
-		.Padding(4, 0)
-		[
-			MakeChoiceRow(EChoice::Focus, LOCTEXT("Picker_Focus", "Their speech focus"),
-				LOCTEXT("Picker_Focus_ToolTip", "Said to whoever the speaker is focused on (SetSpeechFocus), or to no one if they have no focus. Writes the speaker on its own."))
-		];
-		Box->AddSlot()
-		.AutoHeight()
-		.Padding(4, 0, 4, 4)
-		[
-			MakeChoiceRow(EChoice::NoOne, LOCTEXT("Picker_NoOne", "No one"),
-				LOCTEXT("Picker_NoOne_ToolTip", "Said to no one, whatever the speaker's focus. Writes [speaker]."))
-		];
-	}
 
 	Box->AddSlot()
 	.AutoHeight()
@@ -77,44 +57,41 @@ void SBangoYapCharacterPicker::Construct(const FArguments& InArgs)
 		]
 	];
 
-	if (!InArgs._ScriptText.IsEmpty() || !bDirectedAt)
-	{
-		Box->AddSlot()
-		.AutoHeight()
-		.Padding(4, 6, 4, 0)
+	Box->AddSlot()
+	.AutoHeight()
+	.Padding(4, 6, 4, 0)
+	[
+		SNew(SSeparator)
+	];
+	Box->AddSlot()
+	.AutoHeight()
+	.Padding(4)
+	[
+		SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot()
+		.AutoWidth()
+		.VAlign(VAlign_Center)
+		.Padding(0, 0, 6, 0)
 		[
-			SNew(SSeparator)
-		];
-		Box->AddSlot()
-		.AutoHeight()
-		.Padding(4)
+			SNew(STextBlock)
+			.Text(LOCTEXT("Picker_Script", "As script"))
+			.ToolTipText(LOCTEXT("Picker_Script_ToolTip", "The speaker as it's written in the script: an actor (@elf) or a variable holding one. Enter sets it."))
+		]
+		+ SHorizontalBox::Slot()
+		.FillWidth(1.0f)
 		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.VAlign(VAlign_Center)
-			.Padding(0, 0, 6, 0)
-			[
-				SNew(STextBlock)
-				.Text(LOCTEXT("Picker_Script", "As script"))
-				.ToolTipText(LOCTEXT("Picker_Script_ToolTip", "The target as it's written in the script: an ID (\"HoJo\"), an actor (@elf), a variable, or [speaker, directedAt]. Enter sets it."))
-			]
-			+ SHorizontalBox::Slot()
-			.FillWidth(1.0f)
-			[
-				SNew(SEditableTextBox)
-				.Text(FText::FromString(InArgs._ScriptText))
-				.Font(FCoreStyle::GetDefaultFontStyle("Mono", 9))
-				.OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type Commit)
+			SNew(SEditableTextBox)
+			.Text(FText::FromString(InArgs._ScriptText))
+			.Font(FCoreStyle::GetDefaultFontStyle("Mono", 9))
+			.OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type Commit)
+			{
+				if (Commit == ETextCommit::OnEnter)
 				{
-					if (Commit == ETextCommit::OnEnter)
-					{
-						OnScriptCommitted.ExecuteIfBound(Text.ToString());
-					}
-				})
-			]
-		];
-	}
+					OnScriptCommitted.ExecuteIfBound(Text.ToString());
+				}
+			})
+		]
+	];
 
 	ChildSlot
 	[
@@ -138,17 +115,17 @@ void SBangoYapCharacterPicker::RefreshList()
 	List->ClearChildren();
 
 	int32 Shown = 0;
-	for (UYapCharacterAsset* Character : GetAllCharacters())
+	for (const FLevelSpeaker& Speaker : GetLevelSpeakers())
 	{
-		const FString Name = Character->GetCharacterName().ToString();
-		const FString ID = Character->GetCharacterID().ToString();
-		if (!Filter.IsEmpty() && !Name.Contains(Filter) && !ID.Contains(Filter))
+		const UYapCharacterAsset* Character = Speaker.Character.Get();
+		const FString Name = Character ? Character->GetCharacterName().ToString() : FString();
+		if (!Filter.IsEmpty() && !Speaker.EntityName.Contains(Filter) && !Name.Contains(Filter) && !Speaker.ActorLabel.Contains(Filter))
 		{
 			continue;
 		}
 		List->AddSlot()
 		[
-			MakeCharacterRow(Character)
+			MakeSpeakerRow(Speaker)
 		];
 		++Shown;
 	}
@@ -159,28 +136,35 @@ void SBangoYapCharacterPicker::RefreshList()
 		.Padding(6)
 		[
 			SNew(STextBlock)
-			.Text(Filter.IsEmpty() ? LOCTEXT("Picker_NoCharacters", "No Yap characters in the project (Add > Yap > Yap Character).") : LOCTEXT("Picker_NoMatch", "No characters match."))
+			.Text(Filter.IsEmpty()
+				? LOCTEXT("Picker_NoSpeakers", "No actors in the level can speak: give one a Bango ID (a name) and a Yap Character Component.")
+				: LOCTEXT("Picker_NoMatch", "No speakers match."))
 			.ColorAndOpacity(BangoYapColor::LightGray)
 			.AutoWrapText(true)
 		];
 	}
 }
 
-TSharedRef<SWidget> SBangoYapCharacterPicker::MakeCharacterRow(UYapCharacterAsset* Character)
+TSharedRef<SWidget> SBangoYapCharacterPicker::MakeSpeakerRow(const FLevelSpeaker& Speaker)
 {
-	const FName ID = Character->GetCharacterID();
-	const bool bSelected = Current.Kind == ECharacterRefKind::ID && FName(*Current.Value) == ID;
+	const bool bSelected = Current.Kind == ECharacterRefKind::Entity && Current.Value.Equals(Speaker.EntityName, ESearchCase::CaseSensitive);
+	const UYapCharacterAsset* Character = Speaker.Character.Get();
 
 	FCharacterRef Ref;
-	Ref.Kind = ECharacterRefKind::ID;
-	Ref.Value = ID.ToString();
+	Ref.Kind = ECharacterRefKind::Entity;
+	Ref.Value = Speaker.EntityName;
+
+	// Its character's name, else the actor's label (an NPC with a custom ID).
+	const FText Subtitle = Character && !Character->GetCharacterName().IsEmpty()
+		? FText::Format(LOCTEXT("Picker_SpeakerCharacter", "{0} ({1})"), Character->GetCharacterName(), FText::FromName(Character->GetCharacterID()))
+		: FText::FromString(Speaker.ActorLabel);
 
 	return SNew(SButton)
 		.ButtonStyle(FAppStyle::Get(), "SimpleButton")
 		.ContentPadding(FMargin(2))
 		.OnClicked_Lambda([this, Ref]()
 		{
-			OnPicked.ExecuteIfBound(EChoice::Character, Ref);
+			OnPicked.ExecuteIfBound(Ref);
 			return FReply::Handled();
 		})
 		[
@@ -196,7 +180,7 @@ TSharedRef<SWidget> SBangoYapCharacterPicker::MakeCharacterRow(UYapCharacterAsse
 				[
 					SNew(SBorder)
 					.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
-					.BorderBackgroundColor(Character->GetCharacterColor())
+					.BorderBackgroundColor(Character ? Character->GetCharacterColor() : BangoYapColor::Gray)
 					.Padding(2)
 					[
 						SNew(SBangoYapPortrait)
@@ -215,44 +199,18 @@ TSharedRef<SWidget> SBangoYapCharacterPicker::MakeCharacterRow(UYapCharacterAsse
 					.AutoHeight()
 					[
 						SNew(STextBlock)
-						.Text(Character->GetCharacterName().IsEmpty() ? FText::FromName(ID) : Character->GetCharacterName())
+						.Text(FText::FromString(TEXT("@") + Speaker.EntityName))
 						.Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
 					]
 					+ SVerticalBox::Slot()
 					.AutoHeight()
 					[
 						SNew(STextBlock)
-						.Text(FText::FromName(ID))
+						.Text(Subtitle)
 						.Font(FCoreStyle::GetDefaultFontStyle("Italic", 8))
 						.ColorAndOpacity(BangoYapColor::LightGray)
 					]
 				]
-			]
-		];
-}
-
-TSharedRef<SWidget> SBangoYapCharacterPicker::MakeChoiceRow(EChoice Choice, const FText& Label, const FText& InToolTip)
-{
-	const bool bSelected = !Current.IsSet() && CurrentChoice == Choice;
-
-	return SNew(SButton)
-		.ButtonStyle(FAppStyle::Get(), "SimpleButton")
-		.ContentPadding(FMargin(2))
-		.ToolTipText(InToolTip)
-		.OnClicked_Lambda([this, Choice]()
-		{
-			OnPicked.ExecuteIfBound(Choice, FCharacterRef());
-			return FReply::Handled();
-		})
-		[
-			SNew(SBorder)
-			.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
-			.BorderBackgroundColor(bSelected ? BangoYapColor::Gray : FLinearColor::Transparent)
-			.Padding(FMargin(8, 4))
-			[
-				SNew(STextBlock)
-				.Text(Label)
-				.Font(FCoreStyle::GetDefaultFontStyle("Italic", 10))
 			]
 		];
 }

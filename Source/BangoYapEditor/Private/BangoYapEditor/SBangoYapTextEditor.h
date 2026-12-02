@@ -10,9 +10,9 @@ class SBangoYapTimeSettings;
 
 /**
  * The popup that edits a line's texts, like Yap's dialogue editor (SYapDialogueEditor): its text, its line ID (the
- * text's key: empty for a line with no ID, TEXT_INV), and for SayM the child-safe text, for AddPrompt the title
- * text. Apply (or Ctrl+Enter) writes them back as text literals, keeping their namespaces and notes; the child-safe
- * and title texts' keys follow the line ID (with the child-safe suffix, and _Title).
+ * text's key: empty for a line with no ID, TEXT_INV), and for a prompt's option the title text. Apply (or Ctrl+Enter)
+ * writes them back as text literals, keeping their namespaces and notes; the title's key follows the line ID (with
+ * _Title). A child-safe version of a line is a localization of its text, not a second text.
  *
  * Below them, as in Yap's editor, the line's time settings (SBangoYapTimeSettings): its time mode and padding.
  */
@@ -23,9 +23,7 @@ public:
 	{
 		/** Script text for each field that changed (empty: unchanged). */
 		FString Text;
-		FString ChildSafeText;
 		FString TitleText;
-		FString ChildSafeTitleText;
 		FString TimeMode;
 		FString Padding;
 	};
@@ -33,14 +31,10 @@ public:
 	DECLARE_DELEGATE_OneParam(FOnApply, const FResult& /*Result*/);
 
 	SLATE_BEGIN_ARGS(SBangoYapTextEditor)
-		: _bMature(false)
-		, _bPrompt(false)
+		: _bPrompt(false)
 	{}
 		SLATE_ARGUMENT(BangoYapEditor::FTextValue, Text)
-		SLATE_ARGUMENT(BangoYapEditor::FTextValue, ChildSafeText)
 		SLATE_ARGUMENT(BangoYapEditor::FTextValue, TitleText)
-		SLATE_ARGUMENT(BangoYapEditor::FTextValue, ChildSafeTitleText)
-		SLATE_ARGUMENT(bool, bMature)
 		SLATE_ARGUMENT(bool, bPrompt)
 		SLATE_ARGUMENT(BangoYapEditor::FSettingValue, TimeMode)
 		SLATE_ARGUMENT(BangoYapEditor::FPaddingValue, PaddingSetting)
@@ -62,18 +56,13 @@ private:
 	static FString MakeLiteral(const BangoYapEditor::FTextValue& Original, const FString& Source, const FString& Key);
 
 	BangoYapEditor::FTextValue Text;
-	BangoYapEditor::FTextValue ChildSafeText;
 	BangoYapEditor::FTextValue TitleText;
-	BangoYapEditor::FTextValue ChildSafeTitleText;
-	bool bMature = false;
 	bool bPrompt = false;
 	FOnApply OnApply;
 	FSimpleDelegate OnCancel;
 
 	TSharedPtr<SMultiLineEditableTextBox> TextBox;
-	TSharedPtr<SMultiLineEditableTextBox> ChildSafeBox;
 	TSharedPtr<SEditableTextBox> TitleBox;
-	TSharedPtr<SEditableTextBox> ChildSafeTitleBox;
 	TSharedPtr<SEditableTextBox> IDBox;
 	TSharedPtr<SBangoYapTimeSettings> TimeSettings;
 };

@@ -2,7 +2,6 @@
 
 #include "BangoNodeDecorator.h"
 #include "BangoYapEditorStyle.h"
-#include "SAssetDropTarget.h"
 #include "SBangoYapLineSettings.h"
 #include "SBangoYapTimeBar.h"
 #include "SBangoYapDetailSwitch.h"
@@ -38,40 +37,28 @@ using namespace BangoYapEditor;
 
 // ================================================================================================ Data
 
-FBangoYapLineData FBangoYapLineData::FromContext(const FBangoNodeDecoratorContext& Context)
+FBangoYapLineData FBangoYapLineData::FromContext(const FBangoNodeDecoratorContext& Context, bool bPromptOption)
 {
 	FBangoYapLineData Data;
 	Data.CommandName = Context.CommandName;
 	Data.bDisabled = Context.bDisabled;
-	Data.bMature = Context.CommandName == TEXT("SayM") || Context.CommandName == TEXT("AddPromptM");
-	Data.bPrompt = Context.CommandName == TEXT("AddPrompt") || Context.CommandName == TEXT("AddPromptM");
+	// A prompt's options are Say lines in a Prompts' entries (Bango v0.156): drawn with their titles.
+	Data.bPrompt = bPromptOption;
 
 	if (!Context.Layout)
 	{
 		return Data;
 	}
-	const FBangoNodeLayout& Layout = *Context.Layout;
-	Data.Layout = Layout;
+	Data.Layout = *Context.Layout;
+	const FBangoNodeLayout& Layout = Data.Layout;
 	Data.SetFieldValue = Context.SetFieldValue;
 	Data.NodeText = Context.NodeText;
-	// The child-safe toggle's: the node's (or the statement's) whole text replaced in one change (request 11).
-	Data.ReplaceStatement = Context.SetNodeText;
 	Data.TargetText = GetFieldText(Layout, TEXT("Target"));
 
 	Data.Target = ParseSpeakerTarget(Data.TargetText);
-	Data.Text = ReadTextField(Layout, Data.bMature ? TEXT("MatureText") : TEXT("Text"));
-	if (Data.bMature)
-	{
-		Data.ChildSafeText = ReadTextField(Layout, TEXT("ChildSafeText"));
-	}
-	if (Data.bPrompt)
-	{
-		Data.TitleText = ReadTextField(Layout, Data.bMature ? TEXT("MatureTitleText") : TEXT("TitleText"));
-		if (Data.bMature)
-		{
-			Data.ChildSafeTitleText = ReadTextField(Layout, TEXT("ChildSafeTitleText"));
-		}
-	}
+	Data.Text = ReadTextField(Layout, TEXT("Text"));
+	// The title (what a prompt's player picks), if the line gives one.
+	Data.TitleText = ReadTextField(Layout, TEXT("TitleText"));
 
 	Data.TimeMode = ReadSetting(Layout, ELineSetting::TimeMode);
 	Data.Padding = ReadPadding(Layout);
@@ -105,8 +92,7 @@ bool FBangoYapLineData::RowCoversField(const FBangoNodeDecoratorContext& Context
 		return IsTargetEditableInRow(ParseSpeakerTarget(GetFieldText(Layout, TEXT("Target"))));
 	}
 
-	if (Label == TEXT("Text") || Label == TEXT("MatureText") || Label == TEXT("ChildSafeText") || Label == TEXT("TitleText")
-		|| Label == TEXT("MatureTitleText") || Label == TEXT("ChildSafeTitleText"))
+	if (Label == TEXT("Text") || Label == TEXT("TitleText"))
 	{
 		const FTextValue Value = ReadTextField(Layout, *Label);
 		return !Value.bPresent || Value.bLiteral;
@@ -247,8 +233,8 @@ FText SBangoYapPortrait::GetLabel() const
 		case ECharacterRefKind::None:
 			return LOCTEXT("Portrait_NoSpeaker", "No\nspeaker");
 
-		case ECharacterRefKind::ID:
-			return GetCharacter() ? FText::GetEmpty() : FText::Format(LOCTEXT("Portrait_NotFound", "{0}\n(not found)"), FText::FromString(Character.Value));
+		case ECharacterRefKind::Entity:
+			return GetCharacter() ? FText::GetEmpty() : FText::FromString(Character.ToDisplayString());
 
 		default:
 			return FText::FromString(Character.ToDisplayString());
@@ -260,9 +246,10 @@ FSlateColor SBangoYapPortrait::GetLabelColor() const
 	switch (Character.Kind)
 	{
 		case ECharacterRefKind::None:
-		case ECharacterRefKind::ID:
 		case ECharacterRefKind::Other:
 			return BangoYapColor::Red;
+		case ECharacterRefKind::Entity:
+			return FindLevelSpeaker(Character.Value) ? BangoYapColor::White : BangoYapColor::LightYellow;
 		case ECharacterRefKind::Variable:
 			return BangoYapColor::LightYellow;
 		default:
@@ -274,16 +261,18 @@ FText SBangoYapPortrait::GetPortraitToolTip() const
 {
 	if (const UYapCharacterAsset* Asset = GetCharacter())
 	{
-		return FText::Format(LOCTEXT("Portrait_ToolTip", "{0} ({1})"), Asset->GetCharacterName(), FText::FromName(Asset->GetCharacterID()));
+		return FText::Format(LOCTEXT("Portrait_ToolTip", "@{0}: {1} ({2})"), FText::FromString(Character.Value), Asset->GetCharacterName(), FText::FromName(Asset->GetCharacterID()));
 	}
 
 	switch (Character.Kind)
 	{
-		case ECharacterRefKind::None: return LOCTEXT("Portrait_ToolTip_None", "No character.");
-		case ECharacterRefKind::ID: return FText::Format(LOCTEXT("Portrait_ToolTip_NotFound", "No Yap character has the ID '{0}'."), FText::FromString(Character.Value));
-		case ECharacterRefKind::Entity: return FText::Format(LOCTEXT("Portrait_ToolTip_Entity", "The actor @{0}: its Yap Character Component says who it is, while playing."), FText::FromString(Character.Value));
+		case ECharacterRefKind::None: return LOCTEXT("Portrait_ToolTip_None", "No speaker.");
+		case ECharacterRefKind::Entity:
+			return FindLevelSpeaker(Character.Value)
+				? FText::Format(LOCTEXT("Portrait_ToolTip_NPC", "@{0}: its Yap Character Component has no project character (a custom ID): who it is shows while playing."), FText::FromString(Character.Value))
+				: FText::Format(LOCTEXT("Portrait_ToolTip_Entity", "@{0}: not in the level open in the editor (or no Yap Character Component): who it is shows while playing."), FText::FromString(Character.Value));
 		case ECharacterRefKind::Variable: return FText::Format(LOCTEXT("Portrait_ToolTip_Variable", "The variable '{0}': who it is is only known while playing."), FText::FromString(Character.Value));
-		default: return FText::Format(LOCTEXT("Portrait_ToolTip_Other", "{0}: only known while playing."), FText::FromString(Character.Value));
+		default: return FText::Format(LOCTEXT("Portrait_ToolTip_Other", "{0}: a speaker is an actor with a Yap Character Component (@name)."), FText::FromString(Character.Value));
 	}
 }
 
@@ -294,19 +283,11 @@ void SBangoYapLineRow::Construct(const FArguments& InArgs)
 	Data = InArgs._Data;
 	Writer = FFieldWriter(Data.Layout, Data.SetFieldValue);
 
-	Timing = ComputeLineTiming(Data.Text, Data.TimeMode, Data.Padding, false);
-	if (Data.bMature)
-	{
-		ChildSafeTiming = ComputeLineTiming(Data.ChildSafeText, Data.TimeMode, Data.Padding, true);
-	}
+	Timing = ComputeLineTiming(Data.Text, Data.TimeMode, Data.Padding);
 
 	if (Data.Text.bLiteral)
 	{
-		MatureAudio = FindLineAudio(Data.Text.Key, false);
-	}
-	if (Data.bMature && Data.ChildSafeText.bLiteral)
-	{
-		ChildSafeAudio = FindLineAudio(Data.ChildSafeText.Key, true);
+		LineAudio = FindLineAudio(Data.Text.Key);
 	}
 	FindProblems();
 
@@ -343,19 +324,7 @@ void SBangoYapLineRow::Construct(const FArguments& InArgs)
 					SNew(SBangoYapDetailSwitch)
 					.HighDetail()
 					[
-						// The speaker, with who it's said to over its top-right corner, a little outside it.
-						SNew(SOverlay)
-						+ SOverlay::Slot()
-						[
-							MakeSpeaker()
-						]
-						+ SOverlay::Slot()
-						.VAlign(VAlign_Top)
-						.HAlign(HAlign_Right)
-						.Padding(-4)
-						[
-							MakeDirectedAt()
-						]
+						MakeSpeaker()
 					]
 					.OnMakeLowDetail(this, &SBangoYapLineRow::MakeLowDetailSpeaker)
 				]
@@ -421,13 +390,7 @@ bool SBangoYapLineRow::SetFields(const TArray<FFieldChange>& Changes)
 
 void SBangoYapLineRow::SetTarget(const FSpeakerTarget& Target)
 {
-	bool bDropped = false;
-	const FString Script = MakeTargetScript(Target, &bDropped);
-	if (bDropped)
-	{
-		ReportError(TEXT("a speaker and who it's said to must be the same kind (two IDs, or two actors), so who it's said to was left out."));
-	}
-	SetField(TEXT("Target"), Script);
+	SetField(TEXT("Target"), MakeTargetScript(Target));
 }
 
 void SBangoYapLineRow::CloseMenus()
@@ -454,38 +417,16 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeSpeaker()
 		return Portrait;
 	}
 
-	return SNew(SAssetDropTarget)
-		.bSupportsMultiDrop(false)
-		.OnAreAssetsAcceptableForDrop_Lambda([](TArrayView<FAssetData> Assets)
-		{
-			return Assets.Num() == 1 && Assets[0].IsInstanceOf(UYapCharacterAsset::StaticClass());
-		})
-		.OnAssetsDropped_Lambda([this](const FDragDropEvent&, TArrayView<FAssetData> Assets)
-		{
-			if (Assets.Num() == 1)
-			{
-				if (const UYapCharacterAsset* Character = Cast<UYapCharacterAsset>(Assets[0].GetAsset()))
-				{
-					FSpeakerTarget Target = Data.Target;
-					Target.bValid = true;
-					Target.Speaker.Kind = ECharacterRefKind::ID;
-					Target.Speaker.Value = Character->GetCharacterID().ToString();
-					SetTarget(Target);
-				}
-			}
-		})
+	return SAssignNew(SpeakerCombo, SComboButton)
+		.HasDownArrow(false)
+		.ButtonStyle(FAppStyle::Get(), "NoBorder")
+		.ContentPadding(0)
+		.MenuPlacement(MenuPlacement_BelowAnchor)
+		.OnGetMenuContent(this, &SBangoYapLineRow::MakeSpeakerMenu)
+		.ToolTipText(LOCTEXT("Speaker_ToolTip", "Who says it (an actor with a Yap Character Component): click to pick one from the level"))
+		.ButtonContent()
 		[
-			SAssignNew(SpeakerCombo, SComboButton)
-			.HasDownArrow(false)
-			.ButtonStyle(FAppStyle::Get(), "NoBorder")
-			.ContentPadding(0)
-			.MenuPlacement(MenuPlacement_BelowAnchor)
-			.OnGetMenuContent(this, &SBangoYapLineRow::MakeSpeakerMenu)
-			.ToolTipText(LOCTEXT("Speaker_ToolTip", "Who says it: click to pick a character, or drop a Yap character asset here"))
-			.ButtonContent()
-			[
-				Portrait
-			]
+			Portrait
 		];
 }
 
@@ -494,7 +435,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeSpeakerMenu()
 	TSharedRef<SBangoYapCharacterPicker> Picker = SNew(SBangoYapCharacterPicker)
 		.Current(Data.Target.Speaker)
 		.ScriptText(Data.TargetText)
-		.OnPicked_Lambda([this](SBangoYapCharacterPicker::EChoice, const FCharacterRef& Character)
+		.OnPicked_Lambda([this](const FCharacterRef& Character)
 		{
 			CloseMenus();
 			FSpeakerTarget Target = Data.Target;
@@ -514,134 +455,6 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeSpeakerMenu()
 	}
 	return Picker;
 }
-
-// ------------------------------------------------------------------------------------------------ Directed at
-
-TSharedRef<SWidget> SBangoYapLineRow::MakeDirectedAt()
-{
-	const int32 Size = PortraitSize / 3;
-
-	TSharedRef<SWidget> Circle = SNew(SBorder)
-		.HAlign(HAlign_Center)
-		.VAlign(VAlign_Center)
-		.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Icon_FilledCircle))
-		.BorderBackgroundColor_Lambda([this]()
-		{
-			const UYapCharacterAsset* Asset = FindCharacter(Data.Target.DirectedAt);
-			return FSlateColor(Asset ? Asset->GetCharacterColor() : BangoYapColor::Gray);
-		})
-		.Padding(3)
-		[
-			SNew(SBox)
-			.WidthOverride(Size + 3)
-			.HeightOverride(Size + 3)
-			.HAlign(HAlign_Center)
-			.VAlign(VAlign_Center)
-			[
-				Data.Target.DirectedAt.IsSet()
-				? StaticCastSharedRef<SWidget>(SNew(SBangoYapPortrait).Character(Data.Target.DirectedAt).PortraitSize(Size).bBorder(false))
-				: StaticCastSharedRef<SWidget>(SNew(STextBlock)
-					.Text(Data.Target.bArray ? LOCTEXT("DirectedAt_NoOne", "-") : LOCTEXT("DirectedAt_Focus", "@"))
-					.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
-					.ColorAndOpacity(BangoYapColor::LightGray))
-			]
-		];
-
-	const auto DirectedAtVisibility = [this]()
-	{
-		// As Yap: shown when it's set, or while the row is hovered.
-		return (Data.Target.DirectedAt.IsSet() || IsHovered() || (DirectedAtCombo.IsValid() && DirectedAtCombo->IsOpen())) ? EVisibility::Visible : EVisibility::Collapsed;
-	};
-
-	if (!CanEdit() || !IsTargetEditableInRow(Data.Target))
-	{
-		return SNew(SBox).Visibility_Lambda([this]() { return Data.Target.DirectedAt.IsSet() ? EVisibility::Visible : EVisibility::Collapsed; })[Circle];
-	}
-
-	return SNew(SBox)
-		.Visibility_Lambda(DirectedAtVisibility)
-		[
-			SNew(SAssetDropTarget)
-			.bSupportsMultiDrop(false)
-			.OnAreAssetsAcceptableForDrop_Lambda([](TArrayView<FAssetData> Assets)
-			{
-				return Assets.Num() == 1 && Assets[0].IsInstanceOf(UYapCharacterAsset::StaticClass());
-			})
-			.OnAssetsDropped_Lambda([this](const FDragDropEvent&, TArrayView<FAssetData> Assets)
-			{
-				if (Assets.Num() == 1)
-				{
-					if (const UYapCharacterAsset* Character = Cast<UYapCharacterAsset>(Assets[0].GetAsset()))
-					{
-						FSpeakerTarget Target = Data.Target;
-						Target.bArray = true;
-						Target.DirectedAt.Kind = ECharacterRefKind::ID;
-						Target.DirectedAt.Value = Character->GetCharacterID().ToString();
-						SetTarget(Target);
-					}
-				}
-			})
-			[
-				SAssignNew(DirectedAtCombo, SComboButton)
-				.HasDownArrow(false)
-				.ButtonStyle(FAppStyle::Get(), "NoBorder")
-				.ContentPadding(0)
-				.MenuPlacement(MenuPlacement_BelowAnchor)
-				.OnGetMenuContent(this, &SBangoYapLineRow::MakeDirectedAtMenu)
-				.ToolTipText_Lambda([this]()
-				{
-					if (Data.Target.DirectedAt.IsSet())
-					{
-						return FText::Format(LOCTEXT("DirectedAt_ToolTip_Set", "Said to {0}: click to change"), FText::FromString(Data.Target.DirectedAt.ToDisplayString()));
-					}
-					return Data.Target.bArray
-						? LOCTEXT("DirectedAt_ToolTip_NoOne", "Said to no one: click to pick who it's said to")
-						: LOCTEXT("DirectedAt_ToolTip_Focus", "Said to the speaker's speech focus: click to pick who it's said to");
-				})
-				.ButtonContent()
-				[
-					Circle
-				]
-			]
-		];
-}
-
-TSharedRef<SWidget> SBangoYapLineRow::MakeDirectedAtMenu()
-{
-	TSharedRef<SBangoYapCharacterPicker> Picker = SNew(SBangoYapCharacterPicker)
-		.Current(Data.Target.DirectedAt)
-		.bDirectedAt(true)
-		.CurrentChoice(Data.Target.bArray ? SBangoYapCharacterPicker::EChoice::NoOne : SBangoYapCharacterPicker::EChoice::Focus)
-		.OnPicked_Lambda([this](SBangoYapCharacterPicker::EChoice Choice, const FCharacterRef& Character)
-		{
-			CloseMenus();
-			FSpeakerTarget Target = Data.Target;
-			switch (Choice)
-			{
-				case SBangoYapCharacterPicker::EChoice::Focus:
-					Target.bArray = false;
-					Target.DirectedAt = FCharacterRef();
-					break;
-				case SBangoYapCharacterPicker::EChoice::NoOne:
-					Target.bArray = true;
-					Target.DirectedAt = FCharacterRef();
-					break;
-				default:
-					Target.bArray = true;
-					Target.DirectedAt = Character;
-					break;
-			}
-			SetTarget(Target);
-		});
-
-	if (DirectedAtCombo.IsValid())
-	{
-		DirectedAtCombo->SetMenuContentWidgetToFocus(Picker->GetFocusWidget());
-	}
-	return Picker;
-}
-
-// ------------------------------------------------------------------------------------------------ Mood
 
 TSharedRef<SWidget> SBangoYapLineRow::MakeMoodColumn()
 {
@@ -696,231 +509,9 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeMoodColumn()
 		];
 }
 
-namespace BangoYapLineRowPrivate
-{
-	/** A text's child-safe copy: a literal copied with its key the child-safe one (none for one without a key); anything else as written. */
-	static FString MakeChildSafeCopy(const FTextValue& Value, const FString& AsWritten)
-	{
-		if (!Value.bPresent || !Value.bLiteral)
-		{
-			return AsWritten.IsEmpty() ? FString(TEXT("nil")) : AsWritten;
-		}
-		FBangoTextLiteral Literal = Value.Literal;
-		Literal.bInvariant = Value.Key.IsEmpty();
-		Literal.Key = Literal.bInvariant ? FString() : MakeChildSafeKey(Value.Key);
-		return Bango::MakeTextLiteral(Literal);
-	}
-
-	/**
-	 * The statement with Say turned into SayM, or AddPrompt into AddPromptM (a child-safe text added after the text,
-	 * and a child-safe title after the title, if it has one: copies, keyed with the child-safe suffix), or back (taken
-	 * out). For SetNodeText (BangoScripts request 11), which keeps the comment, the wires and an option's block. False,
-	 * with why, if it can't be done.
-	 */
-	static bool MakeChildSafeSwap(const FBangoYapLineData& Data, FString& Out, FString& OutError)
-	{
-		const FString& Text = Data.NodeText;
-		const FBangoNodeLayout& Layout = Data.Layout;
-		auto FieldAt = [&Layout](const TCHAR* Label) -> const FBangoNodeField*
-		{
-			const int32 FieldIndex = FindField(Layout, Label);
-			return FieldIndex != INDEX_NONE && Layout.Fields[FieldIndex].bPresent ? &Layout.Fields[FieldIndex] : nullptr;
-		};
-
-		const FBangoNodeField* TextField = FieldAt(Data.bMature ? TEXT("MatureText") : TEXT("Text"));
-		if (!TextField)
-		{
-			OutError = TEXT("the line has no text.");
-			return false;
-		}
-		if (TextField->Begin <= 0 || TextField->End > Text.Len())
-		{
-			OutError = TEXT("the line's text couldn't be found in it.");
-			return false;
-		}
-
-		// The command's name: the word before the '(' that the text follows.
-		int32 Paren = INDEX_NONE;
-		for (int32 i = TextField->Begin - 1; i >= 0; --i)
-		{
-			if (Text[i] == TEXT('('))
-			{
-				Paren = i;
-				break;
-			}
-		}
-		int32 NameEnd = Paren;
-		while (NameEnd > 0 && FChar::IsWhitespace(Text[NameEnd - 1]))
-		{
-			--NameEnd;
-		}
-		int32 NameBegin = NameEnd;
-		while (NameBegin > 0 && (FChar::IsAlnum(Text[NameBegin - 1]) || Text[NameBegin - 1] == TEXT('_')))
-		{
-			--NameBegin;
-		}
-		if (Paren == INDEX_NONE || Text.Mid(NameBegin, NameEnd - NameBegin) != Data.CommandName)
-		{
-			OutError = FString::Printf(TEXT("couldn't find %s in it."), *Data.CommandName);
-			return false;
-		}
-
-		// The edits, made from the end back so each one's offsets still hold.
-		struct FEdit
-		{
-			int32 At;
-			int32 Remove;
-			FString Insert;
-		};
-		TArray<FEdit> Edits;
-		FString NewCommand;
-
-		if (!Data.bMature)
-		{
-			NewCommand = Data.bPrompt ? TEXT("AddPromptM") : TEXT("SayM");
-			Edits.Add({ TextField->End, 0, TEXT(", ") + MakeChildSafeCopy(Data.Text, TextField->Text) });
-			if (Data.bPrompt)
-			{
-				// After the title (if written), its child-safe copy (nil for nil).
-				if (const FBangoNodeField* TitleField = FieldAt(TEXT("TitleText")))
-				{
-					Edits.Add({ TitleField->End, 0, TEXT(", ") + MakeChildSafeCopy(Data.TitleText, TitleField->Text) });
-				}
-			}
-		}
-		else
-		{
-			NewCommand = Data.bPrompt ? TEXT("AddPrompt") : TEXT("Say");
-			// From the text's end to the child-safe text's end: `, TEXT("XMS010_ChildSafe", "...")`.
-			const FBangoNodeField* ChildSafeField = FieldAt(TEXT("ChildSafeText"));
-			if (!ChildSafeField || ChildSafeField->Begin < TextField->End)
-			{
-				OutError = TEXT("its child-safe text couldn't be found.");
-				return false;
-			}
-			Edits.Add({ TextField->End, ChildSafeField->End - TextField->End, FString() });
-			if (Data.bPrompt)
-			{
-				// And from the title's end to the child-safe title's end.
-				const FBangoNodeField* TitleField = FieldAt(TEXT("MatureTitleText"));
-				const FBangoNodeField* ChildSafeTitleField = FieldAt(TEXT("ChildSafeTitleText"));
-				if (TitleField && ChildSafeTitleField && ChildSafeTitleField->Begin >= TitleField->End)
-				{
-					Edits.Add({ TitleField->End, ChildSafeTitleField->End - TitleField->End, FString() });
-				}
-			}
-		}
-
-		Edits.Sort([](const FEdit& A, const FEdit& B) { return A.At > B.At; });
-		Out = Text;
-		for (const FEdit& Edit : Edits)
-		{
-			Out = Out.Left(Edit.At) + Edit.Insert + Out.Mid(Edit.At + Edit.Remove);
-		}
-		Out = Out.Left(NameBegin) + NewCommand + Out.Mid(NameEnd);
-		return true;
-	}
-}
-
 TSharedRef<SWidget> SBangoYapLineRow::MakeLeftColumn()
 {
-	TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
-	Box->AddSlot()
-	.AutoHeight()
-	.HAlign(HAlign_Center)
-	.Padding(0, 0, 0, 2)
-	[
-		MakeChildSafeToggle()
-	];
-	Box->AddSlot()
-	.AutoHeight()
-	.HAlign(HAlign_Center)
-	.Padding(0, 2, 0, 0)
-	[
-		MakeMoodColumn()
-	];
-	return Box;
-}
-
-TSharedRef<SWidget> SBangoYapLineRow::MakeChildSafeToggle()
-{
-	// As Yap's: light blue with both texts, red with one missing; grey for a line with no child-safe text.
-	const bool bComplete = Data.bMature && Data.Text.bPresent && Data.ChildSafeText.bPresent
-		&& !(Data.Text.bLiteral && Data.Text.Source.IsEmpty()) && !(Data.ChildSafeText.bLiteral && Data.ChildSafeText.Source.IsEmpty());
-	const FLinearColor IconColor = !Data.bMature ? BangoYapColor::LightGray.CopyWithNewOpacity(0.5f) : bComplete ? BangoYapColor::LightBlue : BangoYapColor::Red;
-	const bool bCanSwap = CanEdit() && (bool)Data.ReplaceStatement;
-
-	FText ToggleToolTip;
-	if (Data.bPrompt && bCanSwap)
-	{
-		ToggleToolTip = Data.bMature
-			? LOCTEXT("ChildSafe_PromptOn", "Has child-safe texts (AddPromptM): Shift shows them. Click to take them out (AddPrompt).")
-			: LOCTEXT("ChildSafe_PromptOff", "No child-safe texts (AddPrompt). Click to add them (AddPromptM), starting as copies of the text and title.");
-	}
-	else if (Data.bPrompt)
-	{
-		ToggleToolTip = Data.bMature
-			? LOCTEXT("ChildSafe_PromptOnFixed", "Has child-safe texts (AddPromptM). Change the command to AddPrompt to take them out.")
-			: LOCTEXT("ChildSafe_PromptOffFixed", "No child-safe texts (AddPrompt). Change the command to AddPromptM to add them.");
-	}
-	else if (!bCanSwap)
-	{
-		ToggleToolTip = Data.bMature
-			? LOCTEXT("ChildSafe_OnFixed", "Has a child-safe text (SayM). Change the command to Say to take it out.")
-			: LOCTEXT("ChildSafe_OffFixed", "No child-safe text (Say). Change the command to SayM to add one.");
-	}
-	else
-	{
-		ToggleToolTip = Data.bMature
-			? LOCTEXT("ChildSafe_On", "Has a child-safe text (SayM): Shift shows it. Click to take it out (Say).")
-			: LOCTEXT("ChildSafe_Off", "No child-safe text (Say). Click to add one (SayM), starting as a copy of the text.");
-	}
-
-	return SNew(SBox)
-		.WidthOverride(22)
-		.HeightOverride(22)
-		[
-			SNew(SButton)
-			.Cursor(EMouseCursor::Default)
-			.ButtonStyle(FAppStyle::Get(), "SimpleButton")
-			.ContentPadding(0)
-			.HAlign(HAlign_Center)
-			.VAlign(VAlign_Center)
-			.IsEnabled(bCanSwap)
-			.ToolTipText(ToggleToolTip)
-			.OnClicked_Lambda([this]()
-			{
-				ToggleChildSafe();
-				return FReply::Handled();
-			})
-			[
-				SNew(SImage)
-				.Image(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Icon_Baby))
-				.DesiredSizeOverride(FVector2D(16, 16))
-				.ColorAndOpacity(IconColor)
-			]
-		];
-}
-
-void SBangoYapLineRow::ToggleChildSafe()
-{
-	if (!Data.ReplaceStatement)
-	{
-		return;
-	}
-	FString NewStatement;
-	FString Error;
-	if (!BangoYapLineRowPrivate::MakeChildSafeSwap(Data, NewStatement, Error))
-	{
-		ReportError(Error);
-		return;
-	}
-	// Kept alive while the node is drawn again.
-	const TSharedRef<SWidget> Self = AsShared();
-	if (!Data.ReplaceStatement(NewStatement, Error) && !Error.IsEmpty())
-	{
-		ReportError(Error);
-	}
+	return MakeMoodColumn();
 }
 
 TSharedRef<SWidget> SBangoYapLineRow::MakeMoodMenu()
@@ -956,7 +547,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeProgression()
 
 const FBangoYapLineTiming& SBangoYapLineRow::GetShownTiming() const
 {
-	return ShowsChildSafe() ? ChildSafeTiming : Timing;
+	return Timing;
 }
 
 FLinearColor SBangoYapLineRow::GetTimeBarColor() const
@@ -1034,10 +625,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTimeBar()
 	return SNew(SBox)
 		.HeightOverride(9)
 		.Visibility_Lambda([this]() { return GetShownTiming().bTimed ? EVisibility::Visible : EVisibility::Collapsed; })
-		.ToolTipText_Lambda([this, BarToolTip]()
-		{
-			return ShowsChildSafe() ? ChildSafeTiming.Describe() : BarToolTip;
-		})
+		.ToolTipText(BarToolTip)
 		[
 			SNew(SBangoYapTimeBar)
 			.MaxTime(GetDefault<UBangoYapSettings>()->TimeBarMaxSeconds)
@@ -1149,10 +737,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTextMenu()
 {
 	TSharedRef<SBangoYapTextEditor> Editor = SNew(SBangoYapTextEditor)
 		.Text(Data.Text)
-		.ChildSafeText(Data.ChildSafeText)
 		.TitleText(Data.TitleText)
-		.ChildSafeTitleText(Data.ChildSafeTitleText)
-		.bMature(Data.bMature)
 		.bPrompt(Data.bPrompt)
 		.TimeMode(Data.TimeMode)
 		.PaddingSetting(Data.Padding)
@@ -1161,10 +746,8 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTextMenu()
 			CloseMenus();
 			// One change per field that changed (empty: unchanged), set in the order they're written.
 			SetFields({
-				{ Data.bMature ? TEXT("MatureText") : TEXT("Text"), Result.Text },
-				{ TEXT("ChildSafeText"), Result.ChildSafeText },
-				{ Data.bMature ? TEXT("MatureTitleText") : TEXT("TitleText"), Result.TitleText },
-				{ TEXT("ChildSafeTitleText"), Result.ChildSafeTitleText },
+				{ TEXT("Text"), Result.Text },
+				{ TEXT("TitleText"), Result.TitleText },
 				{ TEXT("TimeMode"), Result.TimeMode },
 				{ TEXT("Padding"), Result.Padding },
 			});
@@ -1178,40 +761,23 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTextMenu()
 	return Editor;
 }
 
-bool SBangoYapLineRow::ShowsChildSafe() const
-{
-	return Data.bMature && FSlateApplication::IsInitialized() && FSlateApplication::Get().GetModifierKeys().IsShiftDown();
-}
-
 FText SBangoYapLineRow::GetDialogueText() const
 {
-	const FTextValue& Value = ShowsChildSafe() ? Data.ChildSafeText : Data.Text;
-	return FText::FromString(Value.Source);
+	return FText::FromString(Data.Text.Source);
 }
 
 FSlateColor SBangoYapLineRow::GetDialogueTextColor() const
 {
-	const FTextValue& Value = ShowsChildSafe() ? Data.ChildSafeText : Data.Text;
-	FLinearColor Color = Value.bLiteral ? BangoYapColor::LightGray : BangoYapColor::LightYellow;
-	if (ShowsChildSafe())
-	{
-		Color *= BangoYapColor::LightBlue;
-	}
-	return Color;
+	return Data.Text.bLiteral ? BangoYapColor::LightGray : BangoYapColor::LightYellow;
 }
 
 FText SBangoYapLineRow::GetEmptyText() const
 {
-	const FTextValue& Value = ShowsChildSafe() ? Data.ChildSafeText : Data.Text;
-	if (Value.bPresent && !Value.Source.IsEmpty())
+	if (Data.Text.bPresent && !Data.Text.Source.IsEmpty())
 	{
 		return FText::GetEmpty();
 	}
-	if (!Data.bMature)
-	{
-		return LOCTEXT("DialogueText_None", "Dialogue Text (None)");
-	}
-	return ShowsChildSafe() ? LOCTEXT("SafeDialogueText_None", "Child-Safe Dialogue Text (None)") : LOCTEXT("MatureDialogueText_None", "Mature Dialogue Text (None)");
+	return LOCTEXT("DialogueText_None", "Dialogue Text (None)");
 }
 
 TSharedRef<SWidget> SBangoYapLineRow::MakeDialogueText()
@@ -1252,10 +818,9 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeDialogueText()
 
 TSharedRef<SWidget> SBangoYapLineRow::MakeTitleText()
 {
-	// AddPromptM: Shift shows the child-safe title (light blue), as it does the child-safe text.
 	const auto ShownTitle = [this]() -> const FTextValue&
 	{
-		return ShowsChildSafe() && Data.ChildSafeTitleText.bPresent ? Data.ChildSafeTitleText : Data.TitleText;
+		return Data.TitleText;
 	};
 	const auto HasTitle = [this, ShownTitle]()
 	{
@@ -1279,10 +844,6 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTitleText()
 				.ColorAndOpacity_Lambda([this, ShownTitle]()
 				{
 					const FTextValue& Title = ShownTitle();
-					if (&Title == &Data.ChildSafeTitleText)
-					{
-						return FSlateColor(BangoYapColor::LightBlue);
-					}
 					return FSlateColor(Title.bLiteral || !Title.bPresent ? BangoYapColor::YellowGray : BangoYapColor::LightYellow);
 				})
 			]
@@ -1324,42 +885,12 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeLineIDTag()
 					// As Yap: white with audio, dark without (Yap's is black; a little lighter here, to read).
 					.ColorAndOpacity_Lambda([this]()
 					{
-						return FSlateColor(bKeyMismatch ? BangoYapColor::OrangeRed : (GetShownAudio() ? BangoYapColor::White : BangoYapColor::Gray));
+						return FSlateColor(GetShownAudio() ? BangoYapColor::White : BangoYapColor::Gray);
 					})
 					.Text_Lambda([this]()
 					{
-						return FText::FromString(ShowsChildSafe() && Data.ChildSafeText.bLiteral && !Data.ChildSafeText.Key.IsEmpty() ? Data.ChildSafeText.Key : Data.Text.Key);
+						return FText::FromString(Data.Text.Key);
 					})
-				]
-			]
-			// As Yap: a red "!" at its left for an audio ID that's wrong.
-			+ SOverlay::Slot()
-			.HAlign(HAlign_Left)
-			.VAlign(VAlign_Center)
-			.Padding(-12, 0)
-			[
-				SNew(SBox)
-				.Visibility(bKeyMismatch ? EVisibility::HitTestInvisible : EVisibility::Collapsed)
-				.WidthOverride(16)
-				.HeightOverride(16)
-				[
-					SNew(SOverlay)
-					+ SOverlay::Slot()
-					.HAlign(HAlign_Center)
-					.VAlign(VAlign_Center)
-					[
-						SNew(SImage)
-						.Image(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Icon_FilledCircle))
-						.ColorAndOpacity(BangoYapColor::Red)
-					]
-					+ SOverlay::Slot()
-					.HAlign(HAlign_Center)
-					.VAlign(VAlign_Center)
-					[
-						SNew(STextBlock)
-						.Text(INVTEXT("!"))
-						.ColorAndOpacity(BangoYapColor::White)
-					]
 				]
 			]
 		];
@@ -1371,7 +902,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeLineIDTag()
 		.Cursor(EMouseCursor::Default)
 		.ToolTipText_Lambda([this]()
 		{
-			const FString& Key = ShowsChildSafe() && Data.ChildSafeText.bLiteral && !Data.ChildSafeText.Key.IsEmpty() ? Data.ChildSafeText.Key : Data.Text.Key;
+			const FString& Key = Data.Text.Key;
 			const UObject* Audio = GetShownAudio();
 			return Audio
 				? FText::Format(LOCTEXT("LineID_Audio", "Line ID: {0}\nAudio: {1} (click to play it)"), FText::FromString(Key), FText::FromString(Audio->GetName()))
@@ -1397,7 +928,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeLineIDTag()
 
 UObject* SBangoYapLineRow::GetShownAudio() const
 {
-	return ShowsChildSafe() ? ChildSafeAudio.Get() : MatureAudio.Get();
+	return LineAudio.Get();
 }
 
 FSlateColor SBangoYapLineRow::GetHighlightColor() const
@@ -1454,43 +985,15 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeErrorBorder()
 void SBangoYapLineRow::FindProblems()
 {
 	Problems.Reset();
-	bKeyMismatch = false;
 
-	auto CheckCharacter = [this](const FCharacterRef& Ref, const FText& Format)
+	if (!Data.Target.bValid || Data.Target.Speaker.Kind == ECharacterRefKind::Other)
 	{
-		if (Ref.Kind == ECharacterRefKind::ID && !FindCharacter(Ref))
-		{
-			Problems.Add(FText::Format(Format, FText::FromString(Ref.Value)));
-		}
-	};
-	CheckCharacter(Data.Target.Speaker, LOCTEXT("Problem_Speaker", "No Yap character has the ID '{0}' (the speaker)."));
-	CheckCharacter(Data.Target.DirectedAt, LOCTEXT("Problem_DirectedAt", "No Yap character has the ID '{0}' (who it's said to)."));
-	if (!Data.Target.bValid)
-	{
-		Problems.Add(FText::Format(LOCTEXT("Problem_Target", "The target ({0}) isn't a speaker, or [speaker, who it's said to]."), FText::FromString(Data.TargetText)));
+		Problems.Add(FText::Format(LOCTEXT("Problem_Target", "The speaker ({0}) isn't an actor (@name): characters are entities, and who a line is said to is set with SetSpeechFocus."), FText::FromString(Data.TargetText)));
 	}
 
 	if (Data.bMoodIsLiteral && !Data.Mood.IsEmpty() && !FindMoodTag(Data.Mood).IsValid())
 	{
 		Problems.Add(FText::Format(LOCTEXT("Problem_Mood", "'{0}' isn't a mood under any speech config's mood root."), FText::FromString(Data.Mood)));
-	}
-
-	if (Data.bMature && Data.Text.bLiteral && Data.ChildSafeText.bLiteral)
-	{
-		// As Yap: a line with one of its texts and not the other.
-		if (Data.Text.Source.IsEmpty() != Data.ChildSafeText.Source.IsEmpty())
-		{
-			Problems.Add(LOCTEXT("Problem_ChildSafeText", "Only one of the mature and child-safe texts is written."));
-		}
-
-		// As BangoYap's SayM warns while playing: the child-safe key follows the line ID.
-		const FString Expected = MakeChildSafeKey(Data.Text.Key);
-		if (!Data.Text.Key.IsEmpty() && Data.ChildSafeText.Key != Expected)
-		{
-			bKeyMismatch = true;
-			Problems.Add(FText::Format(LOCTEXT("Problem_ChildSafeKey", "The child-safe text's key is '{0}': for the line '{1}' it should be '{2}' (applying the text editor fixes it)."),
-				FText::FromString(Data.ChildSafeText.Key), FText::FromString(Data.Text.Key), FText::FromString(Expected)));
-		}
 	}
 
 	if (Timing.bManualMissingTime)
@@ -1501,13 +1004,7 @@ void SBangoYapLineRow::FindProblems()
 
 FText SBangoYapLineRow::GetDialogueToolTip() const
 {
-	FText Hint = Data.bMature
-		? LOCTEXT("DialogueText_ShiftForChildSafe", "Click to edit. Hold Shift to show the child-safe text.")
-		: LOCTEXT("DialogueText_ClickToEdit", "Click to edit");
-	if (!CanEdit())
-	{
-		Hint = Data.bMature ? LOCTEXT("DialogueText_Shift", "Hold Shift to show the child-safe text.") : FText::GetEmpty();
-	}
+	const FText Hint = CanEdit() ? LOCTEXT("DialogueText_ClickToEdit", "Click to edit") : FText::GetEmpty();
 
 	if (Problems.Num() == 0)
 	{

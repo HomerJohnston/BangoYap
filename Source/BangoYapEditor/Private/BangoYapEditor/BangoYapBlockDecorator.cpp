@@ -10,7 +10,7 @@
 
 const TArray<FString>& FBangoYapBlockDecorator::GetCommandNames()
 {
-	static const TArray<FString> Names = { TEXT("Speech"), TEXT("Prompt"), TEXT("Conversation") };
+	static const TArray<FString> Names = { TEXT("Speech"), TEXT("Prompts"), TEXT("Conversation") };
 	return Names;
 }
 
@@ -33,15 +33,15 @@ TOptional<FText> FBangoYapBlockDecorator::GetTitle(const FBangoNodeDecoratorCont
 
 TOptional<FText> FBangoYapBlockDecorator::GetTooltip(const FBangoNodeDecoratorContext& Context) const
 {
-	if (Context.CommandName == TEXT("Prompt"))
+	if (Context.CommandName == TEXT("Prompts"))
 	{
-		return LOCTEXT("BlockToolTip_Prompt", "Shows the player the AddPrompt entries reached in its block, and waits for their choice: the chosen entry is said, then its block runs. Must be in a Conversation.");
+		return LOCTEXT("BlockToolTip_Prompt", "Shows the player one option per slot (its first eligible line), watched while they choose; the picked one is said, then its -> jumps. Must be in a Conversation.");
 	}
 	if (Context.CommandName == TEXT("Conversation"))
 	{
 		return LOCTEXT("BlockToolTip_Conversation", "Opens a conversation for its block: the speech and prompts run in it are the conversation's. Waits here while another conversation is open.");
 	}
-	return LOCTEXT("BlockToolTip_Speech", "A group of lines, said one after another (run all), or one of them (select one, select random). In a Conversation, part of it; otherwise free speech.");
+	return LOCTEXT("BlockToolTip_Speech", "A group of lines, one per slot: each slot's first eligible line said in turn (run all), the first slot's (select one), or one eligible line at random (select random). In a Conversation, part of it; otherwise free speech.");
 }
 
 TSharedPtr<SWidget> FBangoYapBlockDecorator::MakeFieldsArea(const FBangoNodeDecoratorContext& Context)
@@ -64,36 +64,36 @@ TSharedPtr<SWidget> FBangoYapBlockDecorator::MakeFieldsArea(const FBangoNodeDeco
 
 TSharedPtr<SWidget> FBangoYapBlockDecorator::MakeRowsArea(const FBangoNodeDecoratorContext& Context)
 {
-	const bool bHoldsLines = Context.CommandName == TEXT("Speech") || Context.CommandName == TEXT("Prompt");
-	if (!bHoldsLines || !Context.bEntries)
+	// A Speech's or Prompts' slot entries, a row each (Bango v0.157). Conversation has none.
+	if (!Context.bEntries || Context.CommandName == TEXT("Conversation"))
 	{
-		return nullptr; // a plain block, or a Conversation: drawn as usual
+		return nullptr;
 	}
 	return SBangoYapEntryRow::MakeRowsArea(Context);
 }
 
 bool FBangoYapBlockDecorator::DrawsEntryStatements(const FBangoNodeDecoratorContext& Context, int32 Entry) const
 {
-	const bool bHoldsLines = Context.CommandName == TEXT("Speech") || Context.CommandName == TEXT("Prompt");
-	return bHoldsLines && Entry != Context.DefaultEntry;
+	// An entry is one Say: always in its row.
+	return Context.CommandName == TEXT("Speech") || Context.CommandName == TEXT("Prompts");
 }
 
 bool FBangoYapBlockDecorator::ShowsEntriesMenu(const FBangoNodeDecoratorContext& Context) const
 {
-	return !(Context.CommandName == TEXT("Speech") || Context.CommandName == TEXT("Prompt"));
+	// The rows add (the Line / Option button), move (dragging), disable (the eye) and remove (the trash) entries; the
+	// node menu keeps only its items for the entry right-clicked.
+	return !(Context.CommandName == TEXT("Speech") || Context.CommandName == TEXT("Prompts"));
 }
 
 FString FBangoYapBlockDecorator::MakeNewStatement(const FBangoNodeDecoratorContext& Context, int32 Entry, int32 Index) const
 {
-	const bool bHoldsLines = Context.CommandName == TEXT("Speech") || Context.CommandName == TEXT("Prompt");
-	return bHoldsLines ? SBangoYapEntryStatements::MakeNewStatementFor(Context, Entry, Index) : FString();
+	// An entry holds one line, so there's nowhere to insert another (an entry without one has its own add button).
+	return FString();
 }
 
 FText FBangoYapBlockDecorator::GetInsertStatementTooltip(const FBangoNodeDecoratorContext& Context, int32 Entry, int32 Index) const
 {
-	return Context.CommandName == TEXT("Prompt")
-		? NSLOCTEXT("BangoYapEditor", "Statement_InsertHereOption", "Insert an option here")
-		: NSLOCTEXT("BangoYapEditor", "Statement_InsertHere", "Insert a line here");
+	return FText::GetEmpty();
 }
 
 bool FBangoYapBlockDecorator::HidesField(const FBangoNodeDecoratorContext& Context, int32 FieldIndex) const

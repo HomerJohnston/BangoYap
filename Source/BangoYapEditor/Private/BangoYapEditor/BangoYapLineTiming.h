@@ -61,14 +61,14 @@ namespace BangoYapEditor
 
 	/**
 	 * The line's audio, as the project's broker finds it when the line runs (UYapBroker::FindLineAudio, by its audio
-	 * ID: the line ID, or for child-safe audio the child-safe text's key), with the default speech config. Null if
+	 * ID: the line ID), with the default speech config. Null if
 	 * there's none, or the config turns audio off.
 	 */
-	UObject* FindLineAudio(const FString& AudioID, bool bChildSafe);
+	UObject* FindLineAudio(const FString& AudioID);
 
 	/**
 	 * The timing of a line with this text (its literal's source; its key is the line ID, for audio), time mode and
-	 * padding, for mature or child-safe players.
+	 * padding.
 	 */
-	FBangoYapLineTiming ComputeLineTiming(const FTextValue& Text, const FSettingValue& TimeMode, const FPaddingValue& Padding, bool bChildSafe);
+	FBangoYapLineTiming ComputeLineTiming(const FTextValue& Text, const FSettingValue& TimeMode, const FPaddingValue& Padding);
 }

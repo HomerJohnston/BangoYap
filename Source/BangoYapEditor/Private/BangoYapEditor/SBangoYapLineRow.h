@@ -14,19 +14,15 @@ class UYapCharacterAsset;
 /** What a line's node says, read from its fields (BangoYapNodeFields.h). */
 struct FBangoYapLineData
 {
-	/** Say, SayM or AddPrompt. */
+	/** Say. */
 	FString CommandName;
 
+	/** The speaker (an entity); who it's said to is their speech focus. */
 	BangoYapEditor::FSpeakerTarget Target;
 
-	/** Say and AddPrompt: Text. SayM: MatureText. */
 	BangoYapEditor::FTextValue Text;
-	/** SayM: ChildSafeText. */
-	BangoYapEditor::FTextValue ChildSafeText;
-	/** AddPrompt: TitleText (AddPromptM: MatureTitleText). */
+	/** What a prompt's player picks. */
 	BangoYapEditor::FTextValue TitleText;
-	/** AddPromptM: ChildSafeTitleText. */
-	BangoYapEditor::FTextValue ChildSafeTitleText;
 
 	/** The mood as written: a string's value (`Happy`), or the expression. */
 	FString Mood;
@@ -38,7 +34,6 @@ struct FBangoYapLineData
 	BangoYapEditor::FSettingValue Interruptible;
 	BangoYapEditor::FSettingValue Advance;
 
-	bool bMature = false;
 	bool bPrompt = false;
 	bool bDisabled = false;
 
@@ -49,23 +44,21 @@ struct FBangoYapLineData
 	TFunction<bool(int32 FieldIndex, const FString& Value, FString& OutError)> SetFieldValue;
 	/** The statement as written (the layout's fields are offsets into it). */
 	FString NodeText;
-	/**
-	 * Replaces the whole statement with another (as written), as one change keeping its comment, wires and block: the
-	 * context's SetNodeText (BangoScripts request 11). For the child-safe toggle, which turns a Say into a SayM, or an
-	 * AddPrompt into an AddPromptM, and back. Unbound where the node can't be changed (the toggle is off then).
-	 */
-	TFunction<bool(const FString& NewStatement, FString& OutError)> ReplaceStatement;
 
-	static FBangoYapLineData FromContext(const struct FBangoNodeDecoratorContext& Context);
+	/**
+	 * A line's node, or a statement's context (an entry's line: BangoScripts lays it out without the ID its entry line
+	 * gives it). bPromptOption draws it as a prompt's option (its title shown).
+	 */
+	static FBangoYapLineData FromContext(const struct FBangoNodeDecoratorContext& Context, bool bPromptOption = false);
 
 	/** Whether the row shows (and edits) a field, so the node can leave its own row out. */
 	static bool RowCoversField(const struct FBangoNodeDecoratorContext& Context, int32 FieldIndex);
 };
 
 /**
- * A character's portrait as Yap's dialogue node draws it: the mood's portrait (or the default one) in a thick
- * rounded border of the character's colour. Shows what it can for a character it can't find (an actor, a variable,
- * an ID with no asset).
+ * A speaker's portrait as Yap's dialogue node draws it: the mood's portrait (or the default one) in a thick rounded
+ * border of the character's colour. The character is the one the actor's Yap Character Component names, found in the
+ * level open in the editor; shows what it can otherwise (@name, a variable).
  */
 class SBangoYapPortrait : public SCompoundWidget
 {
@@ -80,7 +73,7 @@ public:
 		SLATE_ARGUMENT(FString, Mood)
 		SLATE_ARGUMENT(int32, PortraitSize)
 		SLATE_ARGUMENT(int32, BorderSize)
-		/** False for the small directed-at portrait, which has a round backing instead. */
+		/** False for a small portrait (the speaker picker's), with no border of its own. */
 		SLATE_ARGUMENT(bool, bBorder)
 		/** Prompts show the character's colour at full strength (Yap dims it on other nodes). */
 		SLATE_ARGUMENT(bool, bPrompt)
@@ -110,11 +103,11 @@ private:
 /**
  * One line of dialogue drawn like a fragment of Yap's Flow dialogue node (SFlowGraphNode_YapFragmentWidget): the mood
  * icon on the left, the speaker's portrait, the text box (with the line
- * ID at its foot), and the title text below it for a prompt entry. Hold Shift to see a SayM's child-safe text.
+ * ID at its foot), and the title text below it for a prompt entry.
  *
- * Stage 2: it edits what it shows: the portrait opens a character picker (and takes a dropped character asset), the
- * directed-at portrait on the portrait's top-right corner (shown on hover, or when set) picks who it's said to, the mood icon
- * opens the mood menu, and the text box opens the text editor (text, line ID, child-safe text, title text). The node
+ * Stage 2: it edits what it shows: the portrait opens a speaker picker (the level's actors that can speak), the mood
+ * icon opens the mood menu, and the text box opens the text editor (text, line ID, title text). Who a line is said to
+ * is the speaker's speech focus (SetSpeechFocus), so the row doesn't show it. The node
  * leaves out the fields the row covers (RowCoversField), but keeps any written as an expression the row can't edit.
  *
  * Stage 3: the progression toggles (interruptible, advance) over the text box's top-right corner (the time settings
@@ -124,8 +117,8 @@ private:
  * as YapBase will (BangoYapLineTiming), with a handle to drag the padding, and a marker while it plays in the editor.
  *
  * Stage 6: the line playing in a game in the editor is highlighted (as Yap's: white while it plays, yellow while it
- * waits to be advanced, fading after); problems (an unknown character or mood, mismatched mature and child-safe
- * texts or keys, a specified time with no time) give the text box a red border, and its tooltip says what they are;
+ * waits to be advanced, fading after); problems (a speaker that isn't an actor, an unknown mood, a specified time with
+ * no time) give the text box a red border, and its tooltip says what they are;
  * the line ID tag says whether the broker finds audio for it (and plays it when clicked); zoomed out, the row is
  * drawn plainly (SBangoYapDetailSwitch), as Yap's is.
  */
@@ -147,21 +140,17 @@ public:
 private:
 	TSharedRef<SWidget> MakeSpeaker();
 	TSharedRef<SWidget> MakeMoodColumn();
-	/** The column left of the portrait (as Yap's): the child-safe toggle above the mood. */
+	/** The column left of the portrait (as Yap's): the mood. */
 	TSharedRef<SWidget> MakeLeftColumn();
 	/** The progression toggles (interruptible, advance), over the text box's top-right corner. */
 	TSharedRef<SWidget> MakeProgression();
-	/** Yap's child-safe toggle (Icon_Baby): a Say becomes a SayM (the child-safe text a copy of the text, its key the line ID's), and back. */
-	TSharedRef<SWidget> MakeChildSafeToggle();
-	void ToggleChildSafe();
 	TSharedRef<SWidget> MakeTextColumn();
 	TSharedRef<SWidget> MakeDialogueText();
 	TSharedRef<SWidget> MakeTitleText();
-	TSharedRef<SWidget> MakeDirectedAt();
 	TSharedRef<SWidget> MakeLineIDTag();
 	TSharedRef<SWidget> MakeTimeBar();
 
-	/** The timing shown (the child-safe one while Shift shows a SayM's child-safe text). */
+	/** The line's timing. */
 	const FBangoYapLineTiming& GetShownTiming() const;
 	FLinearColor GetTimeBarColor() const;
 	/** Seconds the line has played, if it's playing in a game in the editor (found by its line ID). */
@@ -175,11 +164,10 @@ private:
 	TSharedRef<SWidget> MakeErrorBorder();
 	void FindProblems();
 	FText GetDialogueToolTip() const;
-	/** The audio shown (the child-safe audio while Shift shows a SayM's child-safe text). */
+	/** The line's audio, if the broker finds any. */
 	UObject* GetShownAudio() const;
 	TSharedRef<SWidget> MakeLowDetailSpeaker() const;
 
-	bool ShowsChildSafe() const;
 	FText GetDialogueText() const;
 	FSlateColor GetDialogueTextColor() const;
 	FText GetEmptyText() const;
@@ -197,7 +185,6 @@ private:
 	void ReportError(const FString& Error) const;
 
 	TSharedRef<SWidget> MakeSpeakerMenu();
-	TSharedRef<SWidget> MakeDirectedAtMenu();
 	TSharedRef<SWidget> MakeMoodMenu();
 	TSharedRef<SWidget> MakeTextMenu();
 	void CloseMenus();
@@ -207,22 +194,17 @@ private:
 	BangoYapEditor::FFieldWriter Writer;
 
 	FBangoYapLineTiming Timing;
-	FBangoYapLineTiming ChildSafeTiming;
 
-	/** What the broker finds for the line ID (and the child-safe key), when the row is made. */
-	TWeakObjectPtr<UObject> MatureAudio;
-	TWeakObjectPtr<UObject> ChildSafeAudio;
+	/** What the broker finds for the line ID, when the row is made. */
+	TWeakObjectPtr<UObject> LineAudio;
 
 	/** What's wrong with the line, for the red border and the tooltip. */
 	TArray<FText> Problems;
-	/** A SayM's child-safe key doesn't follow its line ID (Yap's audio ID error). */
-	bool bKeyMismatch = false;
 
 	/** When the line was last seen playing (for the highlight's fade). */
 	mutable double LastPlayingTime = -1.0;
 
 	TSharedPtr<SComboButton> SpeakerCombo;
-	TSharedPtr<SComboButton> DirectedAtCombo;
 	TSharedPtr<SComboButton> MoodCombo;
 	TSharedPtr<SComboButton> TextCombo;
 };

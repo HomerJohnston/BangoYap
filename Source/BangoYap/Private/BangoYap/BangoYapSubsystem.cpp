@@ -141,15 +141,15 @@ void UBangoYapSubsystem::WriteSpeechFocus(const TMap<FName, FName>& Focus)
 	}
 }
 
-bool UBangoYapSubsystem::SetSpeechFocus(FName CharacterID, FName FocusID)
+bool UBangoYapSubsystem::SetSpeechFocus(FName Character, FName FocusID)
 {
-	if (CharacterID.IsNone() || FocusID == CharacterID)
+	if (Character.IsNone() || FocusID == Character)
 	{
 		return false;
 	}
 
 	TMap<FName, FName> Focus = ReadSpeechFocus();
-	const FName* Existing = Focus.Find(CharacterID);
+	const FName* Existing = Focus.Find(Character);
 	const FName OldFocus = Existing ? *Existing : NAME_None;
 	if (OldFocus == FocusID)
 	{
@@ -158,21 +158,21 @@ bool UBangoYapSubsystem::SetSpeechFocus(FName CharacterID, FName FocusID)
 
 	if (FocusID.IsNone())
 	{
-		Focus.Remove(CharacterID);
+		Focus.Remove(Character);
 	}
 	else
 	{
-		Focus.Add(CharacterID, FocusID);
+		Focus.Add(Character, FocusID);
 	}
 	WriteSpeechFocus(Focus);
 
-	OnSpeechFocusChanged.Broadcast(CharacterID, OldFocus, FocusID);
+	OnSpeechFocusChanged.Broadcast(Character, OldFocus, FocusID);
 	return true;
 }
 
-FName UBangoYapSubsystem::GetSpeechFocus(FName CharacterID) const
+FName UBangoYapSubsystem::GetSpeechFocus(FName Character) const
 {
 	const TMap<FName, FName> Focus = ReadSpeechFocus();
-	const FName* Found = Focus.Find(CharacterID);
+	const FName* Found = Focus.Find(Character);
 	return Found ? *Found : NAME_None;
 }

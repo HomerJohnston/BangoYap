@@ -26,25 +26,13 @@ namespace BangoYapLineDecoratorPrivate
 
 	static FText CommandTitle(const FString& CommandName)
 	{
-		if (CommandName == TEXT("SayM"))
-		{
-			return LOCTEXT("Title_SayM", "Say (mature)");
-		}
-		if (CommandName == TEXT("AddPrompt"))
-		{
-			return LOCTEXT("Title_AddPrompt", "Prompt");
-		}
-		if (CommandName == TEXT("AddPromptM"))
-		{
-			return LOCTEXT("Title_AddPromptM", "Prompt (mature)");
-		}
 		return LOCTEXT("Title_Say", "Say");
 	}
 }
 
 const TArray<FString>& FBangoYapLineDecorator::GetCommandNames()
 {
-	static const TArray<FString> Names = { TEXT("Say"), TEXT("SayM"), TEXT("AddPrompt"), TEXT("AddPromptM") };
+	static const TArray<FString> Names = { TEXT("Say") };
 	return Names;
 }
 
@@ -63,10 +51,6 @@ TOptional<FText> FBangoYapLineDecorator::GetTitle(const FBangoNodeDecoratorConte
 	if (!Target.bValid || !Target.Speaker.IsSet())
 	{
 		return Command;
-	}
-	if (Target.DirectedAt.IsSet())
-	{
-		return FText::Format(LOCTEXT("Title_SpeakerTo", "{0}  \u00B7  {1} \u2192 {2}"), Command, CharacterTitle(Target.Speaker), CharacterTitle(Target.DirectedAt));
 	}
 	return FText::Format(LOCTEXT("Title_Speaker", "{0}  \u00B7  {1}"), Command, CharacterTitle(Target.Speaker));
 }
@@ -91,19 +75,7 @@ TOptional<FLinearColor> FBangoYapLineDecorator::GetTitleColor(const FBangoNodeDe
 
 TOptional<FText> FBangoYapLineDecorator::GetTooltip(const FBangoNodeDecoratorContext& Context) const
 {
-	if (Context.CommandName == TEXT("AddPrompt"))
-	{
-		return LOCTEXT("ToolTip_AddPrompt", "One of the prompt's choices: said by the speaker when the player picks it, then its block runs.");
-	}
-	if (Context.CommandName == TEXT("AddPromptM"))
-	{
-		return LOCTEXT("ToolTip_AddPromptM", "One of the prompt's choices, with mature and child-safe texts and titles (hold Shift over it to see the child-safe ones): said by the speaker when the player picks it, then its block runs.");
-	}
-	if (Context.CommandName == TEXT("SayM"))
-	{
-		return LOCTEXT("ToolTip_SayM", "A line with mature and child-safe text (hold Shift over it to see the child-safe text).");
-	}
-	return LOCTEXT("ToolTip_Say", "A line of dialogue. In a Speech block, one of its lines; on its own, as if in Speech(RUN_ALL).");
+	return LOCTEXT("ToolTip_Say", "A line of dialogue, said by an actor (@name) to whoever they're talking to (SetSpeechFocus). In a Speech block, one of its lines; on its own, as if in Speech(RUN_ALL).");
 }
 
 TSharedPtr<SWidget> FBangoYapLineDecorator::MakeFieldsArea(const FBangoNodeDecoratorContext& Context)

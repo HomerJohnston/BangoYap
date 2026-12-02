@@ -4,15 +4,14 @@
 #include "BangoNodeDecorator.h"
 
 /**
- * Draws BangoYap's block commands' nodes (Speech, Prompt, Conversation) with the header of Yap's Flow dialogue node
- * under their fields (SBangoYapBlockHeader): Speech's run mode, config and progression settings, Prompt's config,
+ * Draws BangoYap's block commands' nodes (Speech, Prompts, Conversation) with the header of Yap's Flow dialogue node
+ * under their fields (SBangoYapBlockHeader): Speech's run mode, config and progression settings, Prompts' config,
  * Conversation's name. The node leaves out the fields the header covers, but for any written as an expression.
  *
- * Stage 5 of the graph nodes (BangoYap Graph Nodes Plan, in the project). With a plain block, each line is still its own
- * node, wired from the block's Body. When the block is a list of entries (stage 7), the node's rows area (Bango
- * v0.144), under the header, the node's whole width, has a row per entry (SBangoYapEntryRow), holding its lines or
- * options (Bango v0.143), but the default's, which is wired as nodes; each option's pin, and the default's, on the
- * node's right edge.
+ * A Speech's or Prompts' slot entries (Bango v0.156; their rows, v0.157) are its rows area, under the header, the
+ * node's whole width: a row per entry (SBangoYapEntryRow: slot, condition, ID, jump, flags), with its one line drawn
+ * in it (SBangoYapEntryStatements), so these replace BangoScripts' own slot entry rows. With a plain block, each line
+ * is its own node, wired from the block's Body.
  */
 class FBangoYapBlockDecorator : public IBangoNodeDecorator
 {
@@ -22,21 +21,16 @@ public:
 	/** The fields the header doesn't cover, then the header (SBangoYapBlockHeader). */
 	virtual TSharedPtr<SWidget> MakeFieldsArea(const FBangoNodeDecoratorContext& Context) override;
 	virtual bool HidesField(const FBangoNodeDecoratorContext& Context, int32 FieldIndex) const override;
-	/** A Speech's or Prompt's entries, a row each (SBangoYapEntryRow::MakeRowsArea), when its block is a list of entries. */
+	/** A Speech's or Prompts' entries, a row each (SBangoYapEntryRow::MakeRowsArea), when its block is a list of entries. */
 	virtual TSharedPtr<SWidget> MakeRowsArea(const FBangoNodeDecoratorContext& Context) override;
-	/** A Speech's and a Prompt's entries hold their lines or options in their rows (SBangoYapEntryStatements), but the default (the bypass, which may hold anything). */
+	/** A Speech's and a Prompts' entries each hold one line, drawn in their rows (SBangoYapEntryStatements). */
 	virtual bool DrawsEntryStatements(const FBangoNodeDecoratorContext& Context, int32 Entry) const override;
 	/**
-	 * A Speech's and a Prompt's node menu leaves BangoScripts' Entries section out: their rows add, move, disable and
-	 * remove entries. The items for the entry or line right-clicked (Insert Entry Block Above / Below, Delete Entry:
-	 * their rows call SetMenuTarget) stay.
+	 * A Speech's and a Prompts' node menu leaves BangoScripts' Entries section out: their rows add, move, disable and
+	 * remove entries. The items for the entry right-clicked stay.
 	 */
 	virtual bool ShowsEntriesMenu(const FBangoNodeDecoratorContext& Context) const override;
-	/**
-	 * What the insert-here + (BangoScripts' drag rows draw it) adds in a Speech's or Prompt's entry: a line (Say) or an
-	 * option (AddPrompt) with a new line ID, said by the speaker of the statement before it, else after it, else the
-	 * nearest (SBangoYapEntryStatements::MakeNewStatementFor). Nothing for other commands.
-	 */
+	/** Nothing: an entry holds one line, so there's no insert-here + (BangoScripts' drag rows). */
 	virtual FString MakeNewStatement(const FBangoNodeDecoratorContext& Context, int32 Entry, int32 Index) const override;
 	virtual FText GetInsertStatementTooltip(const FBangoNodeDecoratorContext& Context, int32 Entry, int32 Index) const override;
 

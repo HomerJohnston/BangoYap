@@ -55,7 +55,7 @@ struct FBangoYapBlockData
  * - Speech: "Talk" (Yap's talk mode title), the sequencing button (Run All / Select One / Select Random: click to
  *   go on to the next), the config on the right (Yap's group label; click for the project's speech configs), and
  *   the progression toggles for the speech's interruptible and advance settings.
- * - Prompt: "Prompt" and its config.
+ * - Prompts: "Prompts" and its config.
  * - Conversation: "Conversation" and its name (click to type it).
  *
  * Fields written as expressions are shown (in yellow) but left for the node's own fields to edit.
@@ -86,10 +86,13 @@ private:
 };
 
 /**
- * One entry's row of a Speech or Prompt whose block is a list of entries (Bango v0.140), beside the entry's output
- * pin: a numbered badge in the run mode's colour (a prompt's in Yap's title colour; a grey "D" for the default), then the entry's condition box
- * (the graph editor's own, from FBangoNodeDecoratorContext::MakeEntryConditionWidget: typing, Tab, the hint Always,
- * the red outline for an error), on Yap's dark rounded panel.
+ * One slot entry's row of a Speech or Prompts (Bango v0.156: `01 ID:000101 "santa" Say(...) -> label if (cond) <once>`;
+ * its rows, v0.157), on Yap's dark rounded panel: the slot's number in a badge (in the run mode's colour; a prompt's
+ * in Yap's title colour; a fallback's grey; fainter for an alternate in the same slot as the entry above; type in it
+ * to move the entry to another slot), the Say if / Skip if button and the condition box (the graph editor's own, from
+ * FBangoNodeDecoratorContext::MakeEntryConditionWidget: typing, Tab, the hint Always, the red outline for an error);
+ * under them, the entry's ID (faint, selectable to copy), its jump (`-> label`, typed) and its flags (once, show once,
+ * fallback: click to toggle). The entry's line is drawn under the row (SBangoYapEntryStatements).
  *
  * While the debugger follows a copy of the script with the block open: a row whose entry didn't pass is dimmed, and
  * the running one has Yap's fragment highlight. A disabled entry is dimmed too.
@@ -99,7 +102,10 @@ class SBangoYapEntryRow : public SCompoundWidget
 public:
 	SLATE_BEGIN_ARGS(SBangoYapEntryRow)
 		: _Entry(0)
-		, _bDefault(false)
+		, _Slot(1)
+		, _bContinuesSlot(false)
+		, _Id(0)
+		, _Flags(0)
 		, _bDisabled(false)
 		, _bHasDebug(false)
 		, _bDebugPassed(true)
@@ -107,13 +113,21 @@ public:
 	{}
 		SLATE_ARGUMENT(FBangoYapBlockData, Data)
 		SLATE_ARGUMENT(int32, Entry)
+		/** Its slot's number; whether the entry above is in the same slot (this one's an alternate). */
+		SLATE_ARGUMENT(int32, Slot)
+		SLATE_ARGUMENT(bool, bContinuesSlot)
+		/** Its `ID:number`, its `-> label` (empty for none) and its flags (Bango::GraphEntryOnce, ...). */
+		SLATE_ARGUMENT(int32, Id)
+		SLATE_ARGUMENT(FString, Goto)
+		SLATE_ARGUMENT(uint8, Flags)
 		SLATE_ARGUMENT(TSharedPtr<SWidget>, ConditionWidget)
-		/** The condition as written (empty for `entry:` and the default), for the Say if / Skip if button. */
+		/** The condition as written (empty: always), for the Say if / Skip if button. */
 		SLATE_ARGUMENT(FString, ConditionText)
-		/** Writes a new condition (as written), as one undoable change; unbound: the button can't toggle. */
+		/** Each one undoable change (a refused one says why); unbound: not editable here. */
 		SLATE_ARGUMENT(TFunction<void(const FString&)>, SetCondition)
-		/** The default entry (default:), which passes when none of the others does. */
-		SLATE_ARGUMENT(bool, bDefault)
+		SLATE_ARGUMENT(TFunction<void(int32)>, SetSlot)
+		SLATE_ARGUMENT(TFunction<void(const FString&)>, SetGoto)
+		SLATE_ARGUMENT(TFunction<void(uint8, bool)>, SetFlag)
 		SLATE_ARGUMENT(bool, bDisabled)
 		SLATE_ARGUMENT(bool, bHasDebug)
 		SLATE_ARGUMENT(bool, bDebugPassed)
@@ -137,24 +151,21 @@ public:
 	static TSharedRef<SWidget> MakeSenseButton(const FString& Condition, const TFunction<void(const FString&)>& SetCondition, bool bPrompt);
 
 	/**
-	 * A Speech's or Prompt's rows area (Bango v0.144, IBangoNodeDecorator::MakeRowsArea): a row per entry (MakeRow),
-	 * then buttons to add an entry and the default. Must be made in MakeRowsArea (the pins are placed there).
+	 * A Speech's or Prompts' rows area (IBangoNodeDecorator::MakeRowsArea): a row per entry (MakeRow), then a button
+	 * to add an entry with a new line. Must be made in MakeRowsArea.
 	 */
 	static TSharedRef<SWidget> MakeRowsArea(const struct FBangoNodeDecoratorContext& Context);
 
 	/**
-	 * Entry Entry's row, the rows area's whole width, in one of BangoScripts' drag rows (SBangoEntryDragRow): the badge
-	 * and condition (an SBangoYapEntryRow) with its pin at the right end, on the node's edge, as the drag row's header
-	 * (it puts the entry's controls on it, outside the node: its disable toggle and grab handle); then, for an entry
-	 * drawn in its row, the place before its first line (MakeFirstStatementGap) and its lines or options
-	 * (SBangoYapEntryStatements), each option's pin on the edge too. An entry drawn in its row has nothing wired to its
-	 * own pin, so it's placed but hidden.
+	 * Entry Entry's row, the rows area's whole width, in one of BangoScripts' drag rows (SBangoEntryDragRow): its header
+	 * (an SBangoYapEntryRow; the drag row puts the entry's controls on it, outside the node: its disable toggle and grab
+	 * handle), then its line (SBangoYapEntryStatements). An entry that isn't one line (drawn as nodes) keeps its pin.
 	 */
 	static TSharedRef<SWidget> MakeRow(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
 
 	/** The badge and condition alone. */
 	static TSharedRef<SWidget> Make(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
 
-	/** What's shown under the pointer while entry Entry is dragged: its badge and condition (as text), and its lines. */
+	/** What's shown under the pointer while entry Entry is dragged: its header (the condition as text) and its line. */
 	static TFunction<TSharedRef<SWidget>()> MakeDragVisual(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
 };

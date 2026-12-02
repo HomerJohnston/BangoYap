@@ -7,8 +7,8 @@
 
 struct FBangoGlobalStore;
 
-/** A character's speech focus changed (SetSpeechFocus): who they talk to (None: no one). */
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FBangoYapOnSpeechFocusChanged, FName, CharacterID, FName, OldFocus, FName, NewFocus);
+/** A character's speech focus changed (SetSpeechFocus): who they talk to (None: no one). Characters are Bango entity names. */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FBangoYapOnSpeechFocusChanged, FName, Character, FName, OldFocus, FName, NewFocus);
 
 /**
  * BangoYap's bookkeeping for one world: which YapBase conversation each script's Conversation block stands for, and
@@ -18,8 +18,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FBangoYapOnSpeechFocusChanged, FN
  * find the block they're in (FBangoCommandCall::FindOpenBlock), and the YapBase conversation from its ID here; it's
  * opened again if it's gone (after a save is loaded).
  *
- * **Speech focus** is who a character is talking to: a line that only names its speaker is directed at them (taken
- * when the line starts). It's kept in Bango's global variables, under a key scripts can't name, so Save Bango State
+ * **Speech focus** is who a character is talking to: their lines are directed at them (taken when a line starts).
+ * Characters are named by their Bango entity names (as scripts write them, without the @: hojo for @hojo). It's kept in Bango's global variables, under a key scripts can't name, so Save Bango State
  * saves it and Load Bango State brings it back, with nothing more for the game to do. It's cleared when a world starts
  * (before the level's start script) and when it ends. Loading doesn't fire OnSpeechFocusChanged.
  */
@@ -40,13 +40,13 @@ public:
 	/** The block is done with its conversation. */
 	void ForgetConversation(const FString& ConversationID);
 
-	/** Sets who the character is talking to (None: no one). False if there's no character, or it's themselves. */
+	/** Sets who the character (an entity name) is talking to (None: no one). False if there's no character, or it's themselves. */
 	UFUNCTION(BlueprintCallable, Category = "Yap")
-	bool SetSpeechFocus(FName CharacterID, FName FocusID);
+	bool SetSpeechFocus(FName Character, FName Focus);
 
-	/** Who the character is talking to, or None. */
+	/** Who the character (an entity name) is talking to, or None. */
 	UFUNCTION(BlueprintPure, Category = "Yap")
-	FName GetSpeechFocus(FName CharacterID) const;
+	FName GetSpeechFocus(FName Character) const;
 
 	/** A character's speech focus was set: turn heads, move cameras. */
 	UPROPERTY(BlueprintAssignable, Category = "Yap")

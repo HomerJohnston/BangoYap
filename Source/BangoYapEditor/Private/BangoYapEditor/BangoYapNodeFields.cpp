@@ -11,6 +11,11 @@
 #include "YapBase/YapMoodTags.h"
 #include "YapBase/YapSettings.h"
 #include "BangoYap/BangoYapSettings.h"
+#include "BangoIDActorComponent.h"
+#include "Editor.h"
+#include "EngineUtils.h"
+#include "HAL/PlatformTime.h"
+#include "YapBase/YapCharacterComponent.h"
 
 namespace BangoYapEditorPrivate
 {
@@ -194,14 +199,6 @@ BangoYapEditor::FCharacterRef BangoYapEditor::ParseCharacterRef(const FString& T
 		return Ref;
 	}
 
-	FString String;
-	if (ParseStringLiteral(Trimmed, String))
-	{
-		Ref.Kind = String.IsEmpty() ? ECharacterRefKind::None : ECharacterRefKind::ID;
-		Ref.Value = String;
-		return Ref;
-	}
-
 	if (Trimmed[0] == TEXT('@') && BangoYapEditorPrivate::IsIdentifier(Trimmed.RightChop(1)))
 	{
 		Ref.Kind = ECharacterRefKind::Entity;
@@ -219,20 +216,12 @@ BangoYapEditor::FSpeakerTarget BangoYapEditor::ParseSpeakerTarget(const FString&
 	FSpeakerTarget Target;
 	const FString Trimmed = Text.TrimStartAndEnd();
 
-	if (Trimmed.StartsWith(TEXT("[")) && Trimmed.EndsWith(TEXT("]")))
+	// An array ([speaker, directedAt]) isn't a speaker any more: who a line is said to is the speaker's focus.
+	if (Trimmed.StartsWith(TEXT("[")))
 	{
-		Target.bArray = true;
-		const TArray<FString> Parts = BangoYapEditorPrivate::SplitTopLevel(Trimmed.Mid(1, Trimmed.Len() - 2));
-		if (Parts.Num() < 1 || Parts.Num() > 2)
-		{
-			Target.bValid = false;
-			return Target;
-		}
-		Target.Speaker = ParseCharacterRef(Parts[0]);
-		if (Parts.Num() == 2)
-		{
-			Target.DirectedAt = ParseCharacterRef(Parts[1]);
-		}
+		Target.bValid = false;
+		Target.Speaker.Kind = ECharacterRefKind::Other;
+		Target.Speaker.Value = Trimmed;
 		return Target;
 	}
 
@@ -295,7 +284,83 @@ UYapCharacterAsset* BangoYapEditor::FindCharacter(FName CharacterID)
 
 UYapCharacterAsset* BangoYapEditor::FindCharacter(const FCharacterRef& Ref)
 {
-	return Ref.Kind == ECharacterRefKind::ID ? FindCharacter(FName(*Ref.Value)) : nullptr;
+	if (Ref.Kind != ECharacterRefKind::Entity)
+	{
+		return nullptr;
+	}
+	const FLevelSpeaker* Speaker = FindLevelSpeaker(Ref.Value);
+	return Speaker ? Speaker->Character.Get() : nullptr;
+}
+
+namespace BangoYapEditorPrivate
+{
+	/** The editor level's speakers, found again at most once a second (portraits ask every frame). */
+	struct FLevelSpeakerCache
+	{
+		TArray<BangoYapEditor::FLevelSpeaker> Speakers;
+		TWeakObjectPtr<UWorld> World;
+		double BuiltAt = -1.0;
+
+		void Refresh()
+		{
+			UWorld* EditorWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+			const double Now = FPlatformTime::Seconds();
+			if (EditorWorld == World.Get() && BuiltAt >= 0.0 && Now - BuiltAt < 1.0)
+			{
+				return;
+			}
+			World = EditorWorld;
+			BuiltAt = Now;
+			Speakers.Reset();
+			if (!EditorWorld)
+			{
+				return;
+			}
+
+			for (TActorIterator<AActor> It(EditorWorld); It; ++It)
+			{
+				AActor* Actor = *It;
+				const UBangoIDActorComponent* ID = Actor ? Actor->FindComponentByClass<UBangoIDActorComponent>() : nullptr;
+				UYapCharacterComponent* Character = ID && !ID->BangoName.IsEmpty() ? Actor->FindComponentByClass<UYapCharacterComponent>() : nullptr;
+				if (!Character)
+				{
+					continue;
+				}
+				BangoYapEditor::FLevelSpeaker& Speaker = Speakers.AddDefaulted_GetRef();
+				Speaker.EntityName = ID->BangoName.ToString();
+				Speaker.Character = Character->GetCharacterAsset();
+				Speaker.ActorLabel = Actor->GetActorLabel();
+			}
+			Speakers.Sort([](const BangoYapEditor::FLevelSpeaker& A, const BangoYapEditor::FLevelSpeaker& B)
+			{
+				return A.EntityName < B.EntityName;
+			});
+		}
+	};
+
+	FLevelSpeakerCache& LevelSpeakers()
+	{
+		static FLevelSpeakerCache Cache;
+		Cache.Refresh();
+		return Cache;
+	}
+}
+
+TArray<BangoYapEditor::FLevelSpeaker> BangoYapEditor::GetLevelSpeakers()
+{
+	return BangoYapEditorPrivate::LevelSpeakers().Speakers;
+}
+
+const BangoYapEditor::FLevelSpeaker* BangoYapEditor::FindLevelSpeaker(const FString& EntityName)
+{
+	for (const FLevelSpeaker& Speaker : BangoYapEditorPrivate::LevelSpeakers().Speakers)
+	{
+		if (Speaker.EntityName.Equals(EntityName, ESearchCase::CaseSensitive))
+		{
+			return &Speaker;
+		}
+	}
+	return nullptr;
 }
 
 FGameplayTag BangoYapEditor::FindMoodTag(const FString& Mood)
@@ -341,55 +406,19 @@ FString BangoYapEditor::CharacterRefToScript(const FCharacterRef& Ref)
 	switch (Ref.Kind)
 	{
 		case ECharacterRefKind::None: return TEXT("nil");
-		case ECharacterRefKind::ID: return MakeStringLiteral(Ref.Value);
 		case ECharacterRefKind::Entity: return TEXT("@") + Ref.Value;
 		default: return Ref.Value;
 	}
 }
 
-FString BangoYapEditor::MakeTargetScript(const FSpeakerTarget& Target, bool* OutDropped)
+FString BangoYapEditor::MakeTargetScript(const FSpeakerTarget& Target)
 {
-	if (OutDropped)
-	{
-		*OutDropped = false;
-	}
-
-	if (!Target.bArray)
-	{
-		return CharacterRefToScript(Target.Speaker);
-	}
-
-	FString Speaker = CharacterRefToScript(Target.Speaker);
-	if (!Target.DirectedAt.IsSet())
-	{
-		return FString::Printf(TEXT("[%s]"), *Speaker);
-	}
-
-	// An array holds one type: an ID with an ID, an entity with an entity. Variables and expressions are trusted.
-	const auto IsLiteralKind = [](ECharacterRefKind Kind) { return Kind == ECharacterRefKind::ID || Kind == ECharacterRefKind::Entity; };
-	if (IsLiteralKind(Target.Speaker.Kind) && IsLiteralKind(Target.DirectedAt.Kind) && Target.Speaker.Kind != Target.DirectedAt.Kind)
-	{
-		if (OutDropped)
-		{
-			*OutDropped = true;
-		}
-		return FString::Printf(TEXT("[%s]"), *Speaker);
-	}
-
-	return FString::Printf(TEXT("[%s, %s]"), *Speaker, *CharacterRefToScript(Target.DirectedAt));
+	return CharacterRefToScript(Target.Speaker);
 }
 
 bool BangoYapEditor::IsTargetEditableInRow(const FSpeakerTarget& Target)
 {
-	if (!Target.bValid)
-	{
-		return false;
-	}
-	const auto Editable = [](const FCharacterRef& Ref)
-	{
-		return Ref.Kind == ECharacterRefKind::None || Ref.Kind == ECharacterRefKind::ID || Ref.Kind == ECharacterRefKind::Entity;
-	};
-	return Editable(Target.Speaker) && Editable(Target.DirectedAt);
+	return Target.bValid && (Target.Speaker.Kind == ECharacterRefKind::None || Target.Speaker.Kind == ECharacterRefKind::Entity);
 }
 
 FString BangoYapEditor::GetClearValue(const FBangoNodeLayout& Layout, int32 FieldIndex)
@@ -445,11 +474,6 @@ FString BangoYapEditor::MakeLineID()
 		}
 	}
 	return ID;
-}
-
-FString BangoYapEditor::MakeChildSafeKey(const FString& LineID)
-{
-	return LineID.IsEmpty() ? FString() : LineID + GetDefault<UYapSettings>()->ChildSafeKeySuffix;
 }
 
 // ------------------------------------------------------------------------------------------------ Line settings

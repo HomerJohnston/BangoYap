@@ -9,8 +9,8 @@ struct FBangoNodeDecoratorContext;
 class UYapCharacterAsset;
 
 /**
- * Reading BangoYap's commands from a graph node: its fields hold script text (`"HoJo"`, `["HoJo", "Santa"]`,
- * `TEXT("XMS010", "Hello")`, `"Happy"`, `MANUAL_TIME`), and these helpers turn that into what the node draws.
+ * Reading BangoYap's commands from a graph node: its fields hold script text (`@hojo`, `TEXT("XMS010", "Hello")`,
+ * `"Happy"`, `MANUAL_TIME`), and these helpers turn that into what the node draws.
  */
 namespace BangoYapEditor
 {
@@ -19,13 +19,11 @@ namespace BangoYapEditor
 	{
 		/** Not there, or `nil`. */
 		None,
-		/** A character ID, as a string literal: `"HoJo"`. */
-		ID,
-		/** An actor: `@elf` (Value is the entity name, without the @). */
+		/** An actor with a Yap Character Component: `@elf` (Value is the entity name, without the @). */
 		Entity,
 		/** A variable (`hojo`): its value isn't known in the editor. */
 		Variable,
-		/** Anything else (an expression). */
+		/** Anything else (an expression, or a string: characters aren't named by strings). */
 		Other,
 	};
 
@@ -36,25 +34,22 @@ namespace BangoYapEditor
 		FString Value;
 
 		bool IsSet() const { return Kind != ECharacterRefKind::None; }
-		/** How to show it when there's no character asset: `HoJo`, `@elf`, `hojo`. */
+		/** How to show it when there's no character asset: `@elf`, `hojo`. */
 		FString ToDisplayString() const;
 	};
 
-	/** A line's target: the speaker, and who it's said to. */
+	/** A line's target: its speaker (who it's said to is the speaker's speech focus, set by SetSpeechFocus). */
 	struct FSpeakerTarget
 	{
 		FCharacterRef Speaker;
-		FCharacterRef DirectedAt;
-		/** Written as an array (`[speaker]`, `[speaker, directedAt]`): said to DirectedAt or no one, not to a focus. */
-		bool bArray = false;
-		/** False if the text couldn't be read as a target at all. */
+		/** False if the text couldn't be read as a target at all (an array, say). */
 		bool bValid = true;
 	};
 
 	/** Reads a target field's text. */
 	FSpeakerTarget ParseSpeakerTarget(const FString& Text);
 
-	/** Reads one character element: `"HoJo"`, `@elf`, `hojo`, `nil`. */
+	/** Reads one character: `@elf`, `hojo`, `nil`. */
 	FCharacterRef ParseCharacterRef(const FString& Text);
 
 	/** Reads a string literal (`"Happy"`), with its escapes. False if Text isn't one. */
@@ -85,25 +80,38 @@ namespace BangoYapEditor
 	/** The project's character with this ID (its Character ID, or its asset's name), loading it if need be. */
 	UYapCharacterAsset* FindCharacter(FName CharacterID);
 
-	/** The character a reference names, if it's an ID. */
+	/** The project character a reference names: an entity's, if it's in the level and its Yap Character Component has one. */
 	UYapCharacterAsset* FindCharacter(const FCharacterRef& Ref);
+
+	/** An actor in the editor's level that can speak: it has a Bango ID (a name) and a Yap Character Component. */
+	struct FLevelSpeaker
+	{
+		/** Its Bango ID name, without the @. */
+		FString EntityName;
+		/** Its project character, if its component has one (an NPC with a custom ID has none). */
+		TWeakObjectPtr<UYapCharacterAsset> Character;
+		/** The actor's label in the editor. */
+		FString ActorLabel;
+	};
+
+	/** The level's speakers, by entity name (found again at most once a second). */
+	TArray<FLevelSpeaker> GetLevelSpeakers();
+
+	/** The level's speaker with this entity name, if there is one. */
+	const FLevelSpeaker* FindLevelSpeaker(const FString& EntityName);
 
 	// ---- Writing (stage 2): what a field is set to, as script text
 
 	/** Script text for a string: `"Hello \"you\""`. */
 	FString MakeStringLiteral(const FString& Value);
 
-	/** Script text for one character: `"HoJo"`, `@elf`, a variable's name, or the expression as it was. */
+	/** Script text for one character: `@elf`, a variable's name, or the expression as it was. */
 	FString CharacterRefToScript(const FCharacterRef& Ref);
 
-	/**
-	 * Script text for a target: the speaker alone (said to their focus), `[speaker]` (said to no one) or
-	 * `[speaker, directedAt]`. An array can only hold one type (two strings or two entities): a directed-at of the
-	 * other kind is left out, and OutDropped says so.
-	 */
-	FString MakeTargetScript(const FSpeakerTarget& Target, bool* OutDropped = nullptr);
+	/** Script text for a target: its speaker. */
+	FString MakeTargetScript(const FSpeakerTarget& Target);
 
-	/** True if the target can be shown and edited by the row alone (IDs, entities, or nothing; no variables or expressions). */
+	/** True if the target can be shown and edited by the row alone (an entity, or nothing; no variables or expressions). */
 	bool IsTargetEditableInRow(const FSpeakerTarget& Target);
 
 	/**
@@ -122,15 +130,12 @@ namespace BangoYapEditor
 	 */
 	FString MakeLineID();
 
-	/** The child-safe key for a line ID: the ID with the project's child-safe suffix. */
-	FString MakeChildSafeKey(const FString& LineID);
-
 	/** The mood tag for a mood as scripts write it (the tag's last part under a speech config's mood root, or its full name). */
 	FGameplayTag FindMoodTag(const FString& Mood);
 
 	// ---- Line settings (stage 3): TimeMode, Padding, Interruptible and Advance
 
-	/** A line's numbered settings, as Say, SayM and AddPrompt take them. */
+	/** A line's numbered settings, as Say takes them. */
 	enum class ELineSetting : uint8
 	{
 		/** 1 text, 2 audio, 3 manual (the padding is the time), 4 none. */

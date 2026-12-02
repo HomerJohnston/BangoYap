@@ -1,5 +1,6 @@
 #include "SBangoYapBlockHeader.h"
 
+#include "BangoGraph.h"
 #include "BangoNodeDecorator.h"
 #include "BangoYapEditorStyle.h"
 #include "BangoYapLineTiming.h"
@@ -105,7 +106,7 @@ TOptional<EBangoYapBlockKind> FBangoYapBlockData::GetKind(const FString& Command
 	{
 		return EBangoYapBlockKind::Speech;
 	}
-	if (CommandName == TEXT("Prompt"))
+	if (CommandName == TEXT("Prompts"))
 	{
 		return EBangoYapBlockKind::Prompt;
 	}
@@ -277,8 +278,8 @@ TSharedRef<SWidget> SBangoYapBlockHeader::MakeKindLabel()
 			HeaderToolTip = LOCTEXT("Header_Talk_ToolTip", "A speech: the lines in its block, said one after another (run all) or one of them. In a Conversation, part of it; otherwise free speech.");
 			break;
 		case EBangoYapBlockKind::Prompt:
-			Label = LOCTEXT("Header_Prompt", "Prompt");
-			HeaderToolTip = LOCTEXT("Header_Prompt_ToolTip", "A player prompt: the AddPrompt entries reached in its block are the player's choices. Must be in a Conversation.");
+			Label = LOCTEXT("Header_Prompt", "Prompts");
+			HeaderToolTip = LOCTEXT("Header_Prompt_ToolTip", "A player prompt: one option per slot, its first eligible line; the picked one is said, then its -> jumps. Must be in a Conversation.");
 			break;
 		default:
 			Label = LOCTEXT("Header_Conversation", "Conversation");
@@ -596,8 +597,8 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeSenseButton(const FString& Condition,
 		.ContentPadding(FMargin(4, 1))
 		.IsEnabled(bCanToggle)
 		.ToolTipText(bPrompt
-			? (bSkip ? LOCTEXT("Sense_HideTip", "Its options are hidden while the condition holds (it starts with !). Click to make it Show if.")
-				: LOCTEXT("Sense_ShowTip", "Its options are shown while the condition holds. Click to make it Hide if (a ! in front)."))
+			? (bSkip ? LOCTEXT("Sense_HideTip", "The option is hidden while the condition holds (it starts with !). Click to make it Show if.")
+				: LOCTEXT("Sense_ShowTip", "The option is shown while the condition holds. Click to make it Hide if (a ! in front)."))
 			: (bSkip ? LOCTEXT("Sense_SkipTip", "Skipped if the condition holds (it starts with !). Click to make it Say if.")
 				: LOCTEXT("Sense_SayTip", "Said if the condition holds. Click to make it Skip if (a ! in front).")))
 		.OnClicked_Lambda([Condition, SetCondition]()
@@ -617,122 +618,31 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeSenseButton(const FString& Condition,
 		];
 }
 
-TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Context, int32 Entry)
-{
-	// The condition as written.
-	const FString ConditionText = Context.DefaultEntry == Entry || !Context.EntryConditions.IsValidIndex(Entry) ? FString() : Context.EntryConditions[Entry];
-
-	TSharedPtr<SWidget> Condition;
-	const EConditionSense Sense = GetConditionSense(ConditionText);
-	if (Sense != EConditionSense::None && Context.MakeEntryConditionWidgetWithView)
-	{
-		// The Say if / Skip if button stands for the ( ) (or !( )) around the condition, so the box shows and edits only
-		// what's inside it, and puts the same wrapping back on what's typed (typed empty: no condition, so it always
-		// passes and the button goes).
-		FBangoConditionView View;
-		View.Shown = GetConditionInner(ConditionText);
-		const bool bSkip = Sense == EConditionSense::SkipIf;
-		View.Write = [bSkip](const FString& Typed) -> FString
-		{
-			const FString Inner = Typed.TrimStartAndEnd();
-			if (Inner.IsEmpty())
-			{
-				return FString();
-			}
-			return FString::Printf(TEXT("%s(%s)"), bSkip ? TEXT("!") : TEXT(""), *Inner);
-		};
-		Condition = Context.MakeEntryConditionWidgetWithView(Entry, View);
-	}
-	else if (Context.MakeEntryConditionWidget)
-	{
-		Condition = Context.MakeEntryConditionWidget(Entry);
-	}
-	else
-	{
-		// Not editable here: the condition as written.
-		const FString Text = Context.EntryConditions.IsValidIndex(Entry) ? Context.EntryConditions[Entry] : FString();
-		Condition = SNew(STextBlock)
-			.Text(Context.DefaultEntry == Entry ? LOCTEXT("EntryRow_Default", "Default") : Text.IsEmpty() ? LOCTEXT("EntryRow_Always", "Always") : FText::FromString(Text))
-			.ColorAndOpacity(Text.IsEmpty() ? BangoYapColor::Gray : BangoYapColor::LightGray);
-	}
-
-	// How to write a new condition (for the Say if / Skip if button).
-	TFunction<void(const FString&)> SetCondition;
-	if (Context.SetEntryCondition)
-	{
-		SetCondition = [SetEntryCondition = Context.SetEntryCondition, Entry](const FString& NewCondition)
-		{
-			FString Error;
-			if (!SetEntryCondition(Entry, NewCondition, Error) && !Error.IsEmpty())
-			{
-				BangoYapEditor::FFieldWriter::ReportError(Error);
-			}
-		};
-	}
-
-	return SNew(SBangoYapEntryRow)
-		.Data(FBangoYapBlockData::FromContext(Context))
-		.Entry(Entry)
-		.ConditionWidget(Condition)
-		.ConditionText(ConditionText)
-		.SetCondition(SetCondition)
-		.bDefault(Context.DefaultEntry == Entry)
-		.bDisabled(Context.EntryDisabled.IsValidIndex(Entry) && Context.EntryDisabled[Entry])
-		.bHasDebug(Context.bHasEntryDebug)
-		.bDebugPassed(!Context.bHasEntryDebug || (Context.DebugEntryPassed.IsValidIndex(Entry) && Context.DebugEntryPassed[Entry]))
-		.bDebugRunning(Context.bHasEntryDebug && Context.DebugRunningEntry == Entry);
-}
-
-TFunction<TSharedRef<SWidget>()> SBangoYapEntryRow::MakeDragVisual(const FBangoNodeDecoratorContext& Context, int32 Entry)
-{
-	// Everything taken now: the context is gone by the time it's dragged.
-	const FBangoYapBlockData BlockData = FBangoYapBlockData::FromContext(Context);
-	const FString ConditionText = Context.EntryConditions.IsValidIndex(Entry) ? Context.EntryConditions[Entry] : FString();
-	const bool bDefault = Context.DefaultEntry == Entry;
-	const bool bDisabled = Context.EntryDisabled.IsValidIndex(Entry) && Context.EntryDisabled[Entry];
-	TArray<FBangoYapLineData> Lines;
-	if (Context.EntryStatements.IsValidIndex(Entry))
-	{
-		for (const TSharedPtr<FBangoNodeDecoratorContext>& Statement : Context.EntryStatements[Entry])
-		{
-			if (Statement.IsValid())
-			{
-				FBangoYapLineData& Line = Lines.Add_GetRef(FBangoYapLineData::FromContext(*Statement));
-				Line.SetFieldValue = nullptr;
-			}
-		}
-	}
-
-	return [BlockData, ConditionText, bDefault, bDisabled, Lines, Entry]() -> TSharedRef<SWidget>
-	{
-		TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
-		Box->AddSlot()
-		.AutoHeight()
-		[
-			SNew(SBangoYapEntryRow)
-			.Data(BlockData)
-			.Entry(Entry)
-			.ConditionWidget(SNew(STextBlock)
-				.Text(bDefault ? LOCTEXT("EntryRow_Default", "Default") : ConditionText.IsEmpty() ? LOCTEXT("EntryRow_Always", "Always") : FText::FromString(ConditionText))
-				.ColorAndOpacity(ConditionText.IsEmpty() ? BangoYapColor::Gray : BangoYapColor::LightGray))
-			.bDefault(bDefault)
-			.bDisabled(bDisabled)
-		];
-		for (const FBangoYapLineData& Line : Lines)
-		{
-			Box->AddSlot()
-			.AutoHeight()
-			.Padding(SBangoYapEntryStatements::StatementIndent, 2, 0, 2)
-			[
-				SNew(SBangoYapLineRow).Data(Line)
-			];
-		}
-		return Box;
-	};
-}
-
 namespace BangoYapEntryRowPrivate
 {
+	/** Whether entry Entry is in the same slot as the entry before it: an alternate, offered when the ones before it in the slot aren't. */
+	static bool ContinuesSlot(const FBangoNodeDecoratorContext& Context, int32 Entry)
+	{
+		return Entry > 0 && Context.EntrySlots.IsValidIndex(Entry) && Context.EntrySlots[Entry - 1] == Context.EntrySlots[Entry];
+	}
+
+	/** Whether a slot box's text is a whole number. */
+	static bool IsWholeNumber(const FString& Text)
+	{
+		if (Text.IsEmpty() || Text.Len() > 9)
+		{
+			return false;
+		}
+		for (const TCHAR Char : Text)
+		{
+			if (!FChar::IsDigit(Char))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
 	TSharedRef<SWidget> MakeAddButton(const FText& Label, const FText& Tip, TFunction<void()> OnClicked)
 	{
 		return SNew(SButton)
@@ -767,6 +677,188 @@ namespace BangoYapEntryRowPrivate
 				]
 			];
 	}
+
+	/** A flag's toggle on the header (once, show once, fallback): small text, lit when it's on. */
+	TSharedRef<SWidget> MakeFlagToggle(bool bOn, const FText& Label, const FText& ToolTip, const TFunction<void(bool)>& SetFlag)
+	{
+		const bool bCanSet = (bool)SetFlag && !(GEditor && GEditor->PlayWorld);
+		return SNew(SButton)
+			.ButtonStyle(&FBangoYapEditorStyle::Get().GetWidgetStyle<FButtonStyle>(FBangoYapEditorStyle::ButtonStyle_RowControls))
+			.ContentPadding(FMargin(4, 0))
+			.IsEnabled(bCanSet)
+			.ToolTipText(ToolTip)
+			.OnClicked_Lambda([SetFlag, bOn]()
+			{
+				if (SetFlag)
+				{
+					SetFlag(!bOn);
+				}
+				return FReply::Handled();
+			})
+			[
+				SNew(STextBlock)
+				.Text(Label)
+				.Font(FCoreStyle::GetDefaultFontStyle(bOn ? "Bold" : "Regular", 8))
+				.ColorAndOpacity(bOn ? BangoYapColor::LightOrange : BangoYapColor::Gray)
+			];
+	}
+}
+
+TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Context, int32 Entry)
+{
+	using namespace BangoYapEntryRowPrivate;
+
+	// The condition as written.
+	const FString ConditionText = Context.EntryConditions.IsValidIndex(Entry) ? Context.EntryConditions[Entry] : FString();
+
+	TSharedPtr<SWidget> Condition;
+	const EConditionSense Sense = GetConditionSense(ConditionText);
+	if (Sense != EConditionSense::None && Context.MakeEntryConditionWidgetWithView)
+	{
+		// The Say if / Skip if button stands for the ( ) (or !( )) around the condition, so the box shows and edits only
+		// what's inside it, and puts the same wrapping back on what's typed (typed empty: no condition, so it's always
+		// eligible and the button goes).
+		FBangoConditionView View;
+		View.Shown = GetConditionInner(ConditionText);
+		const bool bSkip = Sense == EConditionSense::SkipIf;
+		View.Write = [bSkip](const FString& Typed) -> FString
+		{
+			const FString Inner = Typed.TrimStartAndEnd();
+			if (Inner.IsEmpty())
+			{
+				return FString();
+			}
+			return FString::Printf(TEXT("%s(%s)"), bSkip ? TEXT("!") : TEXT(""), *Inner);
+		};
+		Condition = Context.MakeEntryConditionWidgetWithView(Entry, View);
+	}
+	else if (Context.MakeEntryConditionWidget)
+	{
+		Condition = Context.MakeEntryConditionWidget(Entry);
+	}
+	else
+	{
+		// Not editable here: the condition as written.
+		Condition = SNew(STextBlock)
+			.Text(ConditionText.IsEmpty() ? LOCTEXT("EntryRow_Always", "Always") : FText::FromString(ConditionText))
+			.ColorAndOpacity(ConditionText.IsEmpty() ? BangoYapColor::Gray : BangoYapColor::LightGray);
+	}
+
+	// Each change is one undoable change; a refused one says why.
+	auto Report = [](bool bDone, const FString& Error)
+	{
+		if (!bDone && !Error.IsEmpty())
+		{
+			BangoYapEditor::FFieldWriter::ReportError(Error);
+		}
+	};
+
+	TFunction<void(const FString&)> SetCondition;
+	if (Context.SetEntryCondition)
+	{
+		SetCondition = [SetEntryCondition = Context.SetEntryCondition, Entry, Report](const FString& NewCondition)
+		{
+			FString Error;
+			Report(SetEntryCondition(Entry, NewCondition, Error), Error);
+		};
+	}
+	TFunction<void(int32)> SetSlot;
+	if (Context.SetEntrySlot)
+	{
+		SetSlot = [SetEntrySlot = Context.SetEntrySlot, Entry, Report](int32 NewSlot)
+		{
+			FString Error;
+			Report(SetEntrySlot(Entry, NewSlot, Error), Error);
+		};
+	}
+	TFunction<void(const FString&)> SetGoto;
+	if (Context.SetEntryGoto)
+	{
+		SetGoto = [SetEntryGoto = Context.SetEntryGoto, Entry, Report](const FString& Label)
+		{
+			FString Error;
+			Report(SetEntryGoto(Entry, Label, Error), Error);
+		};
+	}
+	TFunction<void(uint8, bool)> SetFlag;
+	if (Context.SetEntryFlag)
+	{
+		SetFlag = [SetEntryFlag = Context.SetEntryFlag, Entry, Report](uint8 Flag, bool bOn)
+		{
+			FString Error;
+			Report(SetEntryFlag(Entry, Flag, bOn, Error), Error);
+		};
+	}
+
+	return SNew(SBangoYapEntryRow)
+		.Data(FBangoYapBlockData::FromContext(Context))
+		.Entry(Entry)
+		.Slot(Context.EntrySlots.IsValidIndex(Entry) ? Context.EntrySlots[Entry] : Entry + 1)
+		.bContinuesSlot(ContinuesSlot(Context, Entry))
+		.Id(Context.EntryIds.IsValidIndex(Entry) ? Context.EntryIds[Entry] : 0)
+		.Goto(Context.EntryGotos.IsValidIndex(Entry) ? Context.EntryGotos[Entry] : FString())
+		.Flags(Context.EntryFlags.IsValidIndex(Entry) ? Context.EntryFlags[Entry] : 0)
+		.ConditionWidget(Condition)
+		.ConditionText(ConditionText)
+		.SetCondition(SetCondition)
+		.SetSlot(SetSlot)
+		.SetGoto(SetGoto)
+		.SetFlag(SetFlag)
+		.bDisabled(Context.EntryDisabled.IsValidIndex(Entry) && Context.EntryDisabled[Entry])
+		.bHasDebug(Context.bHasEntryDebug)
+		.bDebugPassed(!Context.bHasEntryDebug || (Context.DebugEntryPassed.IsValidIndex(Entry) && Context.DebugEntryPassed[Entry]))
+		.bDebugRunning(Context.bHasEntryDebug && Context.DebugRunningEntry == Entry);
+}
+
+TFunction<TSharedRef<SWidget>()> SBangoYapEntryRow::MakeDragVisual(const FBangoNodeDecoratorContext& Context, int32 Entry)
+{
+	// Everything taken now: the context is gone by the time it's dragged.
+	const FBangoYapBlockData BlockData = FBangoYapBlockData::FromContext(Context);
+	const bool bPrompt = BlockData.Kind == EBangoYapBlockKind::Prompt;
+	const FString ConditionText = Context.EntryConditions.IsValidIndex(Entry) ? Context.EntryConditions[Entry] : FString();
+	const bool bDisabled = Context.EntryDisabled.IsValidIndex(Entry) && Context.EntryDisabled[Entry];
+	const int32 Slot = Context.EntrySlots.IsValidIndex(Entry) ? Context.EntrySlots[Entry] : Entry + 1;
+	const int32 Id = Context.EntryIds.IsValidIndex(Entry) ? Context.EntryIds[Entry] : 0;
+	const FString Goto = Context.EntryGotos.IsValidIndex(Entry) ? Context.EntryGotos[Entry] : FString();
+	const uint8 Flags = Context.EntryFlags.IsValidIndex(Entry) ? Context.EntryFlags[Entry] : 0;
+	const bool bContinues = BangoYapEntryRowPrivate::ContinuesSlot(Context, Entry);
+	TOptional<FBangoYapLineData> Line;
+	if (Context.EntryStatements.IsValidIndex(Entry) && Context.EntryStatements[Entry].Num() > 0 && Context.EntryStatements[Entry][0].IsValid())
+	{
+		Line = FBangoYapLineData::FromContext(*Context.EntryStatements[Entry][0], bPrompt);
+		Line->SetFieldValue = nullptr;
+	}
+
+	return [BlockData, ConditionText, bDisabled, Slot, Id, Goto, Flags, bContinues, Line, Entry]() -> TSharedRef<SWidget>
+	{
+		TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
+		Box->AddSlot()
+		.AutoHeight()
+		[
+			SNew(SBangoYapEntryRow)
+			.Data(BlockData)
+			.Entry(Entry)
+			.Slot(Slot)
+			.bContinuesSlot(bContinues)
+			.Id(Id)
+			.Goto(Goto)
+			.Flags(Flags)
+			.ConditionWidget(SNew(STextBlock)
+				.Text(ConditionText.IsEmpty() ? LOCTEXT("EntryRow_Always", "Always") : FText::FromString(ConditionText))
+				.ColorAndOpacity(ConditionText.IsEmpty() ? BangoYapColor::Gray : BangoYapColor::LightGray))
+			.bDisabled(bDisabled)
+		];
+		if (Line.IsSet())
+		{
+			Box->AddSlot()
+			.AutoHeight()
+			.Padding(SBangoYapEntryStatements::StatementIndent, 2, 0, 2)
+			[
+				SNew(SBangoYapLineRow).Data(Line.GetValue())
+			];
+		}
+		return Box;
+	};
 }
 
 TSharedRef<SWidget> SBangoYapEntryRow::MakeRowsArea(const FBangoNodeDecoratorContext& Context)
@@ -776,157 +868,97 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRowsArea(const FBangoNodeDecoratorCon
 	TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox);
 	for (int32 Entry = 0; Entry < Context.EntryConditions.Num(); ++Entry)
 	{
+		// A little more room above a new slot than above an alternate in the same slot, so a slot's lines read as one.
 		Rows->AddSlot()
 		.AutoHeight()
-		.Padding(0, 2)
+		.Padding(0, ContinuesSlot(Context, Entry) ? 0.0f : 3.0f, 0, 1)
 		[
 			MakeRow(Context, Entry)
 		];
 	}
 
-	// Adding entries (the output column has no Add pin button with a rows area).
-	const bool bPrompt = Context.CommandName == TEXT("Prompt");
-	TSharedRef<SHorizontalBox> AddButtons = SNew(SHorizontalBox);
-	if (Context.AddEntry)
-	{
-		TFunction<void()> AddEntry = Context.AddEntry;
-		AddButtons->AddSlot()
-		.AutoWidth()
-		[
-			MakeAddButton(LOCTEXT("AddEntry", "Entry"),
-				bPrompt ? LOCTEXT("AddEntryTip_Prompt", "Add an entry, above the default: a condition, and the options shown while it holds.")
-					: LOCTEXT("AddEntryTip_Speech", "Add an entry, above the default: a condition, and the lines said when it's chosen."),
-				[AddEntry]() { AddEntry(); })
-		];
-	}
-	// No button for the default: Speech and Prompt keep it themselves (DefaultWhenAllConditional), there exactly when
-	// every enabled entry has a condition. One that should be there and isn't (a script typed so) is marked here.
-	if (Context.bDefaultMissing)
+	// Adding an entry, with its line (the output column has no Add pin button with a rows area).
+	const bool bPrompt = Context.CommandName == TEXT("Prompts");
+	if (TFunction<void()> AddEntry = SBangoYapEntryStatements::MakeAddEntryWithLine(Context))
 	{
 		Rows->AddSlot()
 		.AutoHeight()
-		.Padding(Bango::NodePins::EdgeInset + 4.0f, 2.0f, Bango::NodePins::EdgeInset, 0.0f)
+		.HAlign(HAlign_Left)
+		.Padding(Bango::NodePins::EdgeInset + 4.0f, 2.0f, Bango::NodePins::EdgeInset, 4.0f)
 		[
-			SNew(SBorder)
-			.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
-			.BorderBackgroundColor(BangoYapColor::Red.CopyWithNewOpacity(0.25f))
-			.Padding(FMargin(6, 2))
-			.ToolTipText(FText::FromString(Context.DefaultProblem))
-			[
-				SNew(STextBlock)
-				.Text(bPrompt ? LOCTEXT("DefaultMissing_Prompt", "No bypass: every entry has a condition") : LOCTEXT("DefaultMissing_Speech", "No default: every entry has a condition"))
-				.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
-				.ColorAndOpacity(BangoYapColor::Red)
-			]
+			MakeAddButton(bPrompt ? LOCTEXT("AddEntry_Prompt", "Option") : LOCTEXT("AddEntry", "Line"),
+				bPrompt ? LOCTEXT("AddEntryTip_Prompt", "Add an option in the next slot: a line with a new ID, shown while its condition holds.")
+					: LOCTEXT("AddEntryTip_Speech", "Add a line in the next slot, with a new ID."),
+				AddEntry)
 		];
 	}
-	Rows->AddSlot()
-	.AutoHeight()
-	.Padding(Bango::NodePins::EdgeInset + 4.0f, 2.0f, Bango::NodePins::EdgeInset, 4.0f)
-	[
-		AddButtons
-	];
 	return Rows;
 }
 
 TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext& Context, int32 Entry)
 {
-	using namespace BangoYapEntryRowPrivate;
-
 	const bool bInRow = Context.EntryDrawsStatements.IsValidIndex(Entry) && Context.EntryDrawsStatements[Entry];
-	const bool bDefault = Context.DefaultEntry == Entry;
 	const bool bEntryDisabled = Context.EntryDisabled.IsValidIndex(Entry) && Context.EntryDisabled[Entry];
 
-	// The entry's own pin: wired to its nodes for the default (and any entry drawn as nodes); an entry drawn in its
-	// row has nothing wired to it, so it's placed here but hidden (left out, it would go in the output column).
-	TSharedRef<SWidget> EntryPin = Context.MakePinWidget
-		? Context.MakePinWidget(bDefault ? Bango::NodePins::Default : Bango::NodePins::Entry(Entry))
-		: SNullWidget::NullWidget;
-
-	// The condition row (BangoScripts' drag row puts the entry's controls on it, outside the node: Header below). A
-	// default that can never run (an enabled entry has no condition, and it isn't empty, so it's kept) has a red
-	// outline, and why as its tooltip, as its pin is red (DefaultWhenAllConditional).
-	const bool bUnreachable = bDefault && Context.bDefaultUnreachable;
-	const TSharedRef<SOverlay> Header = SNew(SOverlay)
-		+ SOverlay::Slot()
-		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot()
-			.FillWidth(1.0f)
-			.Padding(Bango::NodePins::EdgeInset + 9, 0, 4, 0)
-			[
-				Make(Context, Entry)
-			]
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.VAlign(VAlign_Center)
-			[
-				// Hidden, not collapsed: it keeps its room, so this row's right end lines up with its options' pins.
-				SNew(SBox)
-				.Visibility(bInRow ? EVisibility::Hidden : EVisibility::Visible)
-				[
-					EntryPin
-				]
-			]
-		];
-	if (bUnreachable)
+	// The header: slot, condition, ID, jump and flags (BangoScripts' drag row puts the entry's controls on it, outside
+	// the node: its disable toggle and grab handle). An entry that isn't one line (a compile error: it's drawn as
+	// nodes) keeps its pin, at the right end, wired to them.
+	TSharedRef<SWidget> Pin = SNullWidget::NullWidget;
+	if (!bInRow && Context.MakePinWidget)
 	{
-		Header->AddSlot()
-		[
-			SNew(SBorder)
-			.Visibility(EVisibility::HitTestInvisible)
-			.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Border_Thick_RoundedSquare))
-			.BorderBackgroundColor(BangoYapColor::Red)
-		];
-		Header->SetToolTipText(FText::FromString(Context.DefaultProblem));
+		Pin = Context.MakePinWidget(Bango::NodePins::Entry(Entry));
 	}
-	// The whole entry (its condition row and its lines) is one drag row (BangoScripts' SBangoEntryDragRow, which works
-	// out where things can go and moves them): dragged from its badge, background or grab handle, it's dropped above or
-	// below another entry (above the default only), into another node of the same command, onto the bare graph (a new
-	// node, with it as its one entry), or onto the trash at its left (removed). A line or option goes into it through its
-	// lines' gaps; over its condition row or padding, first (top half) or last (bottom half); anywhere over an empty
-	// entry, into the gap under its condition row. The default is never dragged.
-	const int32 StatementCount = Context.EntryStatements.IsValidIndex(Entry) ? Context.EntryStatements[Entry].Num() : 0;
+	const TSharedRef<SWidget> Header = SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot()
+		.FillWidth(1.0f)
+		.Padding(Bango::NodePins::EdgeInset + 9, 0, bInRow ? Bango::NodePins::EdgeInset : 4.0f, 0)
+		[
+			Make(Context, Entry)
+		]
+		+ SHorizontalBox::Slot()
+		.AutoWidth()
+		.VAlign(VAlign_Center)
+		[
+			Pin
+		];
 
-	// Under its condition row (for an entry drawn in its row): always, the place before its first line (where its
-	// first line goes, in an empty one: its drop gap, and an insert-here +), then its lines or options, indented (each
-	// with its gap row and + below it); their pins (an option's) on the node's right edge.
+	// Under it, its line (a Prompts' option, with its title), indented.
 	TSharedRef<SWidget> Content = SNullWidget::NullWidget;
 	if (bInRow)
 	{
-		const TSharedRef<SVerticalBox> Box = SNew(SVerticalBox)
-			+ SVerticalBox::Slot()
-			.AutoHeight()
-			.Padding(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 2.0f, StatementCount == 0 ? Bango::NodePins::EdgeInset : 0.0f, StatementCount == 0 ? 2.0f : 0.0f)
+		Content = SNew(SBox)
+			.Padding(FMargin(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 2.0f, Bango::NodePins::EdgeInset, 2.0f))
+			.RenderOpacity(bEntryDisabled ? 0.4f : 1.0f)
 			[
-				SBangoEntryDragRow::MakeFirstStatementGap(Header, Context.GraphNode, Entry, FBangoYapEditorStyle::GetDragStyle())
+				SNew(SBangoYapEntryStatements, Context, Entry)
 			];
-		if (StatementCount > 0)
-		{
-			Box->AddSlot()
-			.AutoHeight()
-			.Padding(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 0.0f, 0.0f, 4.0f)
+	}
+	else
+	{
+		Content = SNew(SBox)
+			.Padding(FMargin(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 2.0f, Bango::NodePins::EdgeInset, 2.0f))
 			[
-				SNew(SBox)
-				.RenderOpacity(bEntryDisabled ? 0.4f : 1.0f)
-				[
-					SNew(SBangoYapEntryStatements, Context, Entry)
-				]
+				SNew(STextBlock)
+				.Text(LOCTEXT("EntryRow_AsNodes", "An entry is one Say: this one's drawn as nodes, wired to its pin."))
+				.Font(FCoreStyle::GetDefaultFontStyle("Italic", 8))
+				.ColorAndOpacity(BangoYapColor::Red)
 			];
-		}
-		Content = Box;
 	}
 
+	// The whole entry (its header and its line) is one drag row (BangoScripts' SBangoEntryDragRow, which works out
+	// where things can go and moves them): dragged from its badge, background or grab handle, it's dropped above or
+	// below another entry, into another node of the same command, onto the bare graph (a new node, with it as its one
+	// entry), or onto the trash at its left (removed). Right-clicked, the node's menu is for it.
+	const int32 Id = Context.EntryIds.IsValidIndex(Entry) ? Context.EntryIds[Entry] : Entry + 1;
 	return SNew(SBangoEntryDragRow)
 		.Kind(EBangoEntryDragKind::Entry)
 		.GraphNode(Context.GraphNode)
 		.Entry(Entry)
 		.Style(FBangoYapEditorStyle::GetDragStyle())
-		.DragLabel(FText::Format(LOCTEXT("Drag_Entry", "Move entry {0}"), FText::AsNumber(Entry + 1)))
-		.MakeDragVisual(bDefault ? nullptr : MakeDragVisual(Context, Entry))
-		// Its condition row, with the entry's controls on it, outside the node (shown while the node is selected): its
-		// disable toggle and grab handle (none on the default).
+		.DragLabel(FText::Format(LOCTEXT("Drag_Entry", "Move entry {0}"), FText::AsNumber(Id)))
+		.MakeDragVisual(MakeDragVisual(Context, Entry))
 		.Header(Header)
+		.bShowsInsert(false)
 		.GripToolTip(LOCTEXT("Grip_Entry", "Drag to move the entry"))
 		[
 			Content
@@ -936,48 +968,42 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 {
 	using namespace BangoYapBlockHeaderPrivate;
+	using namespace BangoYapEntryRowPrivate;
 
 	const FBangoYapBlockData& Data = InArgs._Data;
-	const int32 Entry = InArgs._Entry;
 	const bool bPrompt = Data.Kind == EBangoYapBlockKind::Prompt;
 	const int32 Mode = GetRunMode(Data.RunMode);
+	const int32 Slot = InArgs._Slot;
+	const uint8 Flags = InArgs._Flags;
+	const bool bOnce = (Flags & Bango::GraphEntryOnce) != 0;
+	const bool bShowOnce = (Flags & Bango::GraphEntryShowOnce) != 0;
+	const bool bFallback = (Flags & Bango::GraphEntryFallback) != 0;
+	const bool bContinues = InArgs._bContinuesSlot;
 
-	// The badge: the entry's number, in the run mode's colour (a prompt's options in Yap's prompt title colour); the
-	// default's a grey "D", as it's Yap's last pin, for when nothing else can be used.
-	const bool bDefault = InArgs._bDefault;
-	const FLinearColor BadgeColor = bDefault ? BangoYapColor::Gray : bPrompt ? BangoYapColor::YellowGray : SequencingColor(Mode);
-	const FText BadgeText = bDefault ? LOCTEXT("EntryRow_DefaultBadge", "D") : FText::AsNumber(Entry + 1);
+	// The badge: the slot's number, in the run mode's colour (a prompt's options in Yap's prompt title colour; a
+	// fallback's grey). An alternate (the same slot as the entry above) has a fainter badge.
+	const FLinearColor BadgeColor = bFallback ? BangoYapColor::Gray : bPrompt ? BangoYapColor::YellowGray : SequencingColor(Mode);
 
 	FText BadgeToolTip;
-	if (bDefault)
+	if (bPrompt)
 	{
-		if (bPrompt)
-		{
-			BadgeToolTip = LOCTEXT("EntryRow_PromptDefault", "The default: the bypass. It runs instead of the prompt when no option can be shown, at the start or while the player chooses.");
-		}
-		else if (Mode == RunAll)
-		{
-			BadgeToolTip = LOCTEXT("EntryRow_RunAllDefault", "The default: plays only if no other entry has played.");
-		}
-		else
-		{
-			BadgeToolTip = LOCTEXT("EntryRow_ChooseDefault", "The default: plays if no other entry's condition holds.");
-		}
-	}
-	else if (bPrompt)
-	{
-		BadgeToolTip = LOCTEXT("EntryRow_Prompt", "An option entry: its AddPrompts are shown while its condition holds (watched while the player chooses).");
+		BadgeToolTip = LOCTEXT("EntryRow_Prompt", "Its slot. Each slot shows one option: its first entry that's eligible (its condition holds, and it isn't used up), watched while the player chooses.");
 	}
 	else
 	{
 		switch (Mode)
 		{
-			case SelectOne: BadgeToolTip = LOCTEXT("EntryRow_SelectOne", "Select one: the first entry whose condition holds plays, and only it."); break;
-			case SelectRandom: BadgeToolTip = LOCTEXT("EntryRow_SelectRandom", "Select random: one of the entries whose condition holds plays, picked at random."); break;
-			case RunAll: BadgeToolTip = LOCTEXT("EntryRow_RunAll", "Run all: each entry plays in turn if its condition holds when the speech gets to it."); break;
-			default: BadgeToolTip = LOCTEXT("EntryRow_Unknown", "The run mode is only known while playing."); break;
+			case SelectOne: BadgeToolTip = LOCTEXT("EntryRow_SelectOne", "Its slot. Select one: the first slot with an eligible line plays its first eligible line, and only that."); break;
+			case SelectRandom: BadgeToolTip = LOCTEXT("EntryRow_SelectRandom", "Its slot. Select random: one eligible line plays, from any slot, picked at random."); break;
+			case RunAll: BadgeToolTip = LOCTEXT("EntryRow_RunAll", "Its slot. Run all: each slot plays its first eligible line in turn, checked again before each."); break;
+			default: BadgeToolTip = LOCTEXT("EntryRow_Unknown", "Its slot. The run mode is only known while playing."); break;
 		}
 	}
+	if (bContinues)
+	{
+		BadgeToolTip = FText::Format(LOCTEXT("EntryRow_Alternate", "{0}\nIn the same slot as the entry above: used when the ones above it in the slot aren't eligible."), BadgeToolTip);
+	}
+	BadgeToolTip = FText::Format(LOCTEXT("EntryRow_SlotEdit", "{0}\nType a number to move it to another slot (the slots go up)."), BadgeToolTip);
 	if (InArgs._bHasDebug)
 	{
 		BadgeToolTip = FText::Format(LOCTEXT("EntryRow_Debug", "{0}\n{1}"), BadgeToolTip,
@@ -985,6 +1011,141 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 			: InArgs._bDebugPassed ? LOCTEXT("EntryRow_Passed", "Its condition held when last checked.")
 			: LOCTEXT("EntryRow_NotPassed", "Its condition didn't hold when last checked."));
 	}
+
+	const TFunction<void(int32)> SetSlot = InArgs._SetSlot;
+	const bool bCanEdit = !(GEditor && GEditor->PlayWorld);
+	const TSharedRef<SWidget> Badge = SNew(SBox)
+		.MinDesiredWidth(20)
+		.HeightOverride(20)
+		.ToolTipText(BadgeToolTip)
+		[
+			SNew(SBorder)
+			.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
+			.BorderBackgroundColor(BadgeColor.CopyWithNewOpacity(bContinues ? 0.25f : 0.6f))
+			.HAlign(HAlign_Center)
+			.VAlign(VAlign_Center)
+			.Padding(FMargin(3, 0))
+			[
+				SNew(SEditableText)
+				.Text(FText::AsNumber(Slot))
+				.IsReadOnly(!SetSlot || !bCanEdit)
+				.Justification(ETextJustify::Center)
+				.SelectAllTextWhenFocused(true)
+				.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
+				.ColorAndOpacity(bContinues ? BangoYapColor::LightGray : BangoYapColor::White)
+				.OnTextCommitted_Lambda([SetSlot, Slot](const FText& Text, ETextCommit::Type CommitType)
+				{
+					const FString Typed = Text.ToString().TrimStartAndEnd();
+					if (CommitType == ETextCommit::OnCleared || !SetSlot || Typed.IsEmpty())
+					{
+						return;
+					}
+					if (!IsWholeNumber(Typed))
+					{
+						BangoYapEditor::FFieldWriter::ReportError(TEXT("a slot is a whole number, like 1 or 2."));
+						return;
+					}
+					const int32 NewSlot = FCString::Atoi(*Typed);
+					if (NewSlot != Slot)
+					{
+						SetSlot(NewSlot);
+					}
+				})
+			]
+		];
+
+	// Under the condition: the ID (faint; it can be selected to copy), the jump (-> label) and the flags.
+	const TFunction<void(const FString&)> SetGoto = InArgs._SetGoto;
+	const FString Goto = InArgs._Goto;
+	const TFunction<void(uint8, bool)> SetFlag = InArgs._SetFlag;
+	auto FlagSetter = [SetFlag](uint8 Flag) -> TFunction<void(bool)>
+	{
+		if (!SetFlag)
+		{
+			return nullptr;
+		}
+		return [SetFlag, Flag](bool bOn) { SetFlag(Flag, bOn); };
+	};
+
+	const TSharedRef<SWidget> Details = SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot()
+		.AutoWidth()
+		.VAlign(VAlign_Center)
+		.Padding(0, 0, 8, 0)
+		[
+			SNew(SEditableText)
+			.Text(FText::FromString(FString::Printf(TEXT("ID:%06d"), InArgs._Id)))
+			.IsReadOnly(true)
+			.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
+			.ColorAndOpacity(BangoYapColor::Gray)
+			.ToolTipText(LOCTEXT("EntryRow_IdTip", "Its ID, unique across the project: its line's first argument (its line ID when its text has no key), and what once and show once are kept by."))
+		]
+		+ SHorizontalBox::Slot()
+		.AutoWidth()
+		.VAlign(VAlign_Center)
+		.Padding(0, 0, 3, 0)
+		[
+			SNew(STextBlock)
+			.Text(LOCTEXT("EntryRow_Arrow", "->"))
+			.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
+			.ColorAndOpacity(Goto.IsEmpty() ? BangoYapColor::Gray : BangoYapColor::LightGray)
+		]
+		+ SHorizontalBox::Slot()
+		.FillWidth(1.0f)
+		.VAlign(VAlign_Center)
+		.Padding(0, 0, 6, 0)
+		[
+			SNew(SBox)
+			.MinDesiredWidth(60)
+			[
+				SNew(SEditableText)
+				.Text(FText::FromString(Goto))
+				.HintText(bPrompt ? LOCTEXT("EntryRow_GotoHintPrompt", "label (where the pick goes)") : LOCTEXT("EntryRow_GotoHint", "label"))
+				.IsReadOnly(!SetGoto || !bCanEdit)
+				.SelectAllTextWhenFocused(true)
+				.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
+				.ColorAndOpacity(BangoYapColor::LightGray)
+				.ToolTipText(bPrompt
+					? LOCTEXT("EntryRow_GotoTipPrompt", "Where the script goes when this option is picked and said: the prompt closes, then it goes to this label. Empty: on after the prompt.")
+					: LOCTEXT("EntryRow_GotoTip", "Where the script goes after this line: the speech closes, then it goes to this label. Empty: the speech goes on."))
+				.OnTextCommitted_Lambda([SetGoto, Goto](const FText& Text, ETextCommit::Type CommitType)
+				{
+					const FString Typed = Text.ToString().TrimStartAndEnd();
+					if (CommitType != ETextCommit::OnCleared && SetGoto && !Typed.Equals(Goto, ESearchCase::CaseSensitive))
+					{
+						SetGoto(Typed);
+					}
+				})
+			]
+		]
+		+ SHorizontalBox::Slot()
+		.AutoWidth()
+		.VAlign(VAlign_Center)
+		[
+			MakeFlagToggle(bOnce, LOCTEXT("EntryRow_Once", "once"),
+				bPrompt ? LOCTEXT("EntryRow_OnceTipPrompt", "Once: used up when it's picked (from the prompt's next opening).")
+					: LOCTEXT("EntryRow_OnceTip", "Once: used up when it's said (from the speech's next opening)."),
+				FlagSetter(Bango::GraphEntryOnce))
+		]
+		+ SHorizontalBox::Slot()
+		.AutoWidth()
+		.VAlign(VAlign_Center)
+		.Padding(2, 0, 0, 0)
+		[
+			MakeFlagToggle(bShowOnce, LOCTEXT("EntryRow_ShowOnce", "show once"),
+				LOCTEXT("EntryRow_ShowOnceTip", "Show once: used up when it's shown as an option, or said (from the next opening)."),
+				FlagSetter(Bango::GraphEntryShowOnce))
+		]
+		+ SHorizontalBox::Slot()
+		.AutoWidth()
+		.VAlign(VAlign_Center)
+		.Padding(2, 0, 0, 0)
+		[
+			MakeFlagToggle(bFallback, LOCTEXT("EntryRow_Fallback", "fallback"),
+				bPrompt ? LOCTEXT("EntryRow_FallbackTipPrompt", "Fallback: shown only when no other option can be. Fallbacks go in the last slot.")
+					: LOCTEXT("EntryRow_FallbackTip", "Fallback: eligible only when no other line is. Fallbacks go in the last slot."),
+				FlagSetter(Bango::GraphEntryFallback))
+		];
 
 	const bool bDim = InArgs._bDisabled || (InArgs._bHasDebug && !InArgs._bDebugPassed);
 
@@ -1002,45 +1163,39 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 				.BorderBackgroundColor(BangoYapColor::DarkGray_SemiGlass)
 				.Padding(FMargin(4, 2))
 				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot()
-					.AutoWidth()
-					.VAlign(VAlign_Center)
-					.Padding(0, 0, 6, 0)
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot()
+					.AutoHeight()
 					[
-						SNew(SBox)
-						.WidthOverride(20)
-						.HeightOverride(20)
-						.ToolTipText(BadgeToolTip)
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot()
+						.AutoWidth()
+						.VAlign(VAlign_Center)
+						.Padding(0, 0, 6, 0)
 						[
-							SNew(SBorder)
-							.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
-							.BorderBackgroundColor(BadgeColor.CopyWithNewOpacity(0.6f))
-							.HAlign(HAlign_Center)
-							.VAlign(VAlign_Center)
-							.Padding(0)
-							[
-								SNew(STextBlock)
-								.Text(BadgeText)
-								.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
-								.ColorAndOpacity(BangoYapColor::White)
-							]
+							Badge
+						]
+						// Say if / Skip if: shown when the condition is wrapped whole in ( ) (with a leading !: Skip if);
+						// clicking it puts on or takes off the !.
+						+ SHorizontalBox::Slot()
+						.AutoWidth()
+						.VAlign(VAlign_Center)
+						.Padding(0, 0, GetConditionSense(InArgs._ConditionText) == EConditionSense::None ? 0.0f : 6.0f, 0)
+						[
+							MakeSenseButton(InArgs._ConditionText, InArgs._SetCondition, bPrompt)
+						]
+						+ SHorizontalBox::Slot()
+						.FillWidth(1.0f)
+						.VAlign(VAlign_Center)
+						[
+							InArgs._ConditionWidget.IsValid() ? InArgs._ConditionWidget.ToSharedRef() : SNullWidget::NullWidget
 						]
 					]
-					// Say if / Skip if: shown when the condition is wrapped whole in ( ) (with a leading !: Skip if);
-					// clicking it puts on or takes off the !.
-					+ SHorizontalBox::Slot()
-					.AutoWidth()
-					.VAlign(VAlign_Center)
-					.Padding(0, 0, GetConditionSense(InArgs._ConditionText) == EConditionSense::None ? 0.0f : 6.0f, 0)
+					+ SVerticalBox::Slot()
+					.AutoHeight()
+					.Padding(26, 2, 0, 0)
 					[
-						MakeSenseButton(InArgs._ConditionText, InArgs._SetCondition, bPrompt)
-					]
-					+ SHorizontalBox::Slot()
-					.FillWidth(1.0f)
-					.VAlign(VAlign_Center)
-					[
-						InArgs._ConditionWidget.IsValid() ? InArgs._ConditionWidget.ToSharedRef() : SNullWidget::NullWidget
+						Details
 					]
 				]
 			]

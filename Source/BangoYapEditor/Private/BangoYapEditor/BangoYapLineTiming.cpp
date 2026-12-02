@@ -87,17 +87,17 @@ const UYapSpeechConfig* BangoYapEditor::FindSpeechConfig(FName ConfigName)
 	return nullptr;
 }
 
-UObject* BangoYapEditor::FindLineAudio(const FString& AudioID, bool bChildSafe)
+UObject* BangoYapEditor::FindLineAudio(const FString& AudioID)
 {
 	const UYapSpeechConfig* Config = GetDefaultSpeechConfig();
 	if (AudioID.IsEmpty() || Config->bDisableAudio)
 	{
 		return nullptr;
 	}
-	return BangoYapLineTimingPrivate::GetBroker()->FindLineAudio(FName(*AudioID), bChildSafe ? EYapMaturitySetting::ChildSafe : EYapMaturitySetting::Mature, Config);
+	return BangoYapLineTimingPrivate::GetBroker()->FindLineAudio(FName(*AudioID), EYapMaturitySetting::Mature, Config);
 }
 
-FBangoYapLineTiming BangoYapEditor::ComputeLineTiming(const FTextValue& Text, const FSettingValue& TimeMode, const FPaddingValue& Padding, bool bChildSafe)
+FBangoYapLineTiming BangoYapEditor::ComputeLineTiming(const FTextValue& Text, const FSettingValue& TimeMode, const FPaddingValue& Padding)
 {
 	using namespace BangoYapLineTimingPrivate;
 
@@ -135,7 +135,7 @@ FBangoYapLineTiming BangoYapEditor::ComputeLineTiming(const FTextValue& Text, co
 
 	if (Mode == EYapTimeMode::Audio)
 	{
-		const UObject* Audio = Text.bLiteral ? FindLineAudio(Text.Key, bChildSafe) : nullptr;
+		const UObject* Audio = Text.bLiteral ? FindLineAudio(Text.Key) : nullptr;
 		if (Audio)
 		{
 			Timing.SpeechTime = FMath::Max(Broker->GetAudioDuration(Audio), Config->MinimumAudioTime);
