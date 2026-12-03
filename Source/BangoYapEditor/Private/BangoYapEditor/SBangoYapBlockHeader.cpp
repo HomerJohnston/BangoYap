@@ -23,6 +23,8 @@
 #include "Widgets/SNullWidget.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
+#include "ScopedTransaction.h"
+#include "TimerManager.h"
 #include "YapBase/YapSpeechConfig.h"
 
 #define LOCTEXT_NAMESPACE "BangoYapEditor"
@@ -689,28 +691,187 @@ namespace BangoYapEntryRowPrivate
 			];
 	}
 
-	/** A flag's toggle on the header (once, show once, fallback): small text, lit when it's on. */
-	TSharedRef<SWidget> MakeFlagToggle(bool bOn, const FText& Label, const FText& ToolTip, const TFunction<void(bool)>& SetFlag)
+	/** A flag the flags button sets: its bit, its name (as shown on the button), and what it does. */
+	struct FEntryFlagInfo
+	{
+		uint8 Flag;
+		FText Label;
+		FText ToolTip;
+	};
+
+	TArray<FEntryFlagInfo> GetEntryFlagInfos(bool bPrompt)
+	{
+		return {
+			{ Bango::GraphEntryOnce, LOCTEXT("EntryRow_Once", "once"),
+				bPrompt ? LOCTEXT("EntryRow_OnceTipPrompt", "Once: used up when it's picked (from the prompt's next opening).")
+					: LOCTEXT("EntryRow_OnceTip", "Once: used up when it's said (from the speech's next opening).") },
+			{ Bango::GraphEntryShowOnce, LOCTEXT("EntryRow_ShowOnce", "show once"),
+				LOCTEXT("EntryRow_ShowOnceTip", "Show once: used up when it's shown as an option, or said (from the next opening).") },
+			{ Bango::GraphEntryFallback, LOCTEXT("EntryRow_Fallback", "fallback"),
+				bPrompt ? LOCTEXT("EntryRow_FallbackTipPrompt", "Fallback: shown only when no other option can be. Fallbacks go in the last slot.")
+					: LOCTEXT("EntryRow_FallbackTip", "Fallback: eligible only when no other line is. Fallbacks go in the last slot.") },
+		};
+	}
+
+	/** The flags as the button shows them: `...` for none, else their names joined by `|` (`once|fallback`). */
+	FText DescribeEntryFlags(const TArray<FEntryFlagInfo>& Infos, uint8 Flags)
+	{
+		TArray<FString> Names;
+		for (const FEntryFlagInfo& Info : Infos)
+		{
+			if ((Flags & Info.Flag) != 0)
+			{
+				Names.Add(Info.Label.ToString());
+			}
+		}
+		return Names.IsEmpty() ? LOCTEXT("EntryRow_NoFlags", "...") : FText::FromString(FString::Join(Names, TEXT("|")));
+	}
+
+	/**
+	 * The entry's flags (once, show once, fallback) as one button: `...` for none, else the ones set (`once|fallback`).
+	 * Clicked, a dropdown with a toggle per flag; the toggles change what the dropdown shows (once and show once turn
+	 * each other off, as in the script), and the changes are made when it closes (clicking anywhere else), as one
+	 * undoable change. Made then rather than at each click, since a change draws the node again, which would close it.
+	 */
+	TSharedRef<SWidget> MakeFlagsCombo(uint8 Flags, bool bPrompt, const TFunction<void(uint8, bool)>& SetFlag)
 	{
 		const bool bCanSet = (bool)SetFlag && !(GEditor && GEditor->PlayWorld);
-		return SNew(SButton)
+		const TArray<FEntryFlagInfo> Infos = GetEntryFlagInfos(bPrompt);
+		const uint8 FlagMask = static_cast<uint8>(Bango::GraphEntryOnce | Bango::GraphEntryShowOnce | Bango::GraphEntryFallback);
+		const uint8 Current = static_cast<uint8>(Flags & FlagMask);
+		// What the dropdown has set: the entry's flags until it changes them.
+		const TSharedRef<uint8> Pending = MakeShared<uint8>(Current);
+
+		FText ToolTip = bPrompt
+			? LOCTEXT("EntryRow_FlagsTipPrompt", "How often the option is offered. Click to change it.")
+			: LOCTEXT("EntryRow_FlagsTip", "How often the line is said. Click to change it.");
+		for (const FEntryFlagInfo& Info : Infos)
+		{
+			ToolTip = FText::Format(LOCTEXT("EntryRow_FlagsTipLine", "{0}\n{1}"), ToolTip, Info.ToolTip);
+		}
+
+		auto MakeMenu = [Infos, Pending]() -> TSharedRef<SWidget>
+		{
+			TSharedRef<SVerticalBox> Menu = SNew(SVerticalBox);
+			for (const FEntryFlagInfo& Info : Infos)
+			{
+				const uint8 Flag = Info.Flag;
+				auto IsOn = [Pending, Flag]() { return (*Pending & Flag) != 0; };
+				Menu->AddSlot()
+				.AutoHeight()
+				[
+					SNew(SButton)
+					.ButtonStyle(FAppStyle::Get(), "SimpleButton")
+					.ContentPadding(FMargin(6, 2))
+					.ToolTipText(Info.ToolTip)
+					.OnClicked_Lambda([Pending, Flag]()
+					{
+						uint8 Next = static_cast<uint8>(*Pending ^ Flag);
+						// Once and show once: turning one on turns the other off.
+						if ((Next & Flag) != 0)
+						{
+							if (Flag == Bango::GraphEntryOnce)
+							{
+								Next = static_cast<uint8>(Next & ~Bango::GraphEntryShowOnce);
+							}
+							else if (Flag == Bango::GraphEntryShowOnce)
+							{
+								Next = static_cast<uint8>(Next & ~Bango::GraphEntryOnce);
+							}
+						}
+						*Pending = Next;
+						return FReply::Handled();
+					})
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot()
+						.AutoWidth()
+						.VAlign(VAlign_Center)
+						.Padding(0, 0, 4, 0)
+						[
+							SNew(SBox)
+							.WidthOverride(10)
+							.HeightOverride(10)
+							[
+								SNew(SImage)
+								.Image(FAppStyle::GetBrush("Icons.Check"))
+								.DesiredSizeOverride(FVector2D(10, 10))
+								.ColorAndOpacity(BangoYapColor::LightOrange)
+								.Visibility_Lambda([IsOn]() { return IsOn() ? EVisibility::HitTestInvisible : EVisibility::Hidden; })
+							]
+						]
+						+ SHorizontalBox::Slot()
+						.AutoWidth()
+						.VAlign(VAlign_Center)
+						[
+							SNew(STextBlock)
+							.Text(Info.Label)
+							.Font_Lambda([IsOn]() { return FCoreStyle::GetDefaultFontStyle(IsOn() ? "Bold" : "Regular", 8); })
+							.ColorAndOpacity_Lambda([IsOn]() { return FSlateColor(IsOn() ? BangoYapColor::LightOrange : BangoYapColor::LightGray); })
+						]
+					]
+				];
+			}
+			return SNew(SBorder)
+				.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
+				.BorderBackgroundColor(BangoYapColor::DarkGray)
+				.Padding(2)
+				[
+					Menu
+				];
+		};
+
+		return SNew(SComboButton)
+			.HasDownArrow(false)
 			.ButtonStyle(&FBangoYapEditorStyle::Get().GetWidgetStyle<FButtonStyle>(FBangoYapEditorStyle::ButtonStyle_RowControls))
 			.ContentPadding(FMargin(4, 0))
 			.IsEnabled(bCanSet)
 			.ToolTipText(ToolTip)
-			.OnClicked_Lambda([SetFlag, bOn]()
+			.MenuPlacement(MenuPlacement_BelowRightAnchor)
+			.OnGetMenuContent_Lambda(MakeMenu)
+			.OnMenuOpenChanged_Lambda([Pending, Current, SetFlag](bool bOpen)
 			{
-				if (SetFlag)
+				if (bOpen)
 				{
-					SetFlag(!bOn);
+					*Pending = Current;
+					return;
 				}
-				return FReply::Handled();
+				const uint8 Target = *Pending;
+				if (Target == Current || !SetFlag || !GEditor)
+				{
+					*Pending = Current;
+					return;
+				}
+				// Next tick: the change draws the node again, which would destroy this button inside its own callback.
+				GEditor->GetTimerManager()->SetTimerForNextTick(FTimerDelegate::CreateLambda([Pending, Current, Target, SetFlag]()
+				{
+					const FScopedTransaction Transaction(LOCTEXT("EntryRow_SetFlags", "Set Entry Flags"));
+					const uint8 AllFlags[] = { Bango::GraphEntryOnce, Bango::GraphEntryShowOnce, Bango::GraphEntryFallback };
+					// Off first, then on, so once and show once never refuse each other.
+					for (const uint8 Flag : AllFlags)
+					{
+						if ((Current & Flag) != 0 && (Target & Flag) == 0)
+						{
+							SetFlag(Flag, false);
+						}
+					}
+					for (const uint8 Flag : AllFlags)
+					{
+						if ((Current & Flag) == 0 && (Target & Flag) != 0)
+						{
+							SetFlag(Flag, true);
+						}
+					}
+					// Shown as the entry is again (a refused change doesn't draw the node again).
+					*Pending = Current;
+				}));
 			})
+			.ButtonContent()
 			[
 				SNew(STextBlock)
-				.Text(Label)
-				.Font(FCoreStyle::GetDefaultFontStyle(bOn ? "Bold" : "Regular", 8))
-				.ColorAndOpacity(bOn ? BangoYapColor::LightOrange : BangoYapColor::Gray)
+				.Text_Lambda([Infos, Pending]() { return DescribeEntryFlags(Infos, *Pending); })
+				.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
+				.ColorAndOpacity_Lambda([Pending]() { return FSlateColor(*Pending != 0 ? BangoYapColor::LightOrange : BangoYapColor::Gray); })
 			];
 	}
 }
@@ -986,8 +1147,6 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 	const int32 Mode = GetRunMode(Data.RunMode);
 	const int32 Slot = InArgs._Slot;
 	const uint8 Flags = InArgs._Flags;
-	const bool bOnce = (Flags & Bango::GraphEntryOnce) != 0;
-	const bool bShowOnce = (Flags & Bango::GraphEntryShowOnce) != 0;
 	const bool bFallback = (Flags & Bango::GraphEntryFallback) != 0;
 	const bool bContinues = InArgs._bContinuesSlot;
 
@@ -1065,18 +1224,10 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 			]
 		];
 
-	// Under the condition: the ID (faint; it can be selected to copy), the jump (-> label) and the flags.
+	// Under the condition: the ID (faint; it can be selected to copy) and the jump (-> label). The flags are beside the condition.
 	const TFunction<void(const FString&)> SetGoto = InArgs._SetGoto;
 	const FString Goto = InArgs._Goto;
 	const TFunction<void(uint8, bool)> SetFlag = InArgs._SetFlag;
-	auto FlagSetter = [SetFlag](uint8 Flag) -> TFunction<void(bool)>
-	{
-		if (!SetFlag)
-		{
-			return nullptr;
-		}
-		return [SetFlag, Flag](bool bOn) { SetFlag(Flag, bOn); };
-	};
 
 	const TSharedRef<SWidget> Details = SNew(SHorizontalBox)
 		+ SHorizontalBox::Slot()
@@ -1106,7 +1257,6 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 		+ SHorizontalBox::Slot()
 		.FillWidth(1.0f)
 		.VAlign(VAlign_Center)
-		.Padding(0, 0, 6, 0)
 		[
 			SNew(SBox)
 			.MinDesiredWidth(60)
@@ -1130,34 +1280,6 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 					}
 				})
 			]
-		]
-		+ SHorizontalBox::Slot()
-		.AutoWidth()
-		.VAlign(VAlign_Center)
-		[
-			MakeFlagToggle(bOnce, LOCTEXT("EntryRow_Once", "once"),
-				bPrompt ? LOCTEXT("EntryRow_OnceTipPrompt", "Once: used up when it's picked (from the prompt's next opening).")
-					: LOCTEXT("EntryRow_OnceTip", "Once: used up when it's said (from the speech's next opening)."),
-				FlagSetter(Bango::GraphEntryOnce))
-		]
-		+ SHorizontalBox::Slot()
-		.AutoWidth()
-		.VAlign(VAlign_Center)
-		.Padding(2, 0, 0, 0)
-		[
-			MakeFlagToggle(bShowOnce, LOCTEXT("EntryRow_ShowOnce", "show once"),
-				LOCTEXT("EntryRow_ShowOnceTip", "Show once: used up when it's shown as an option, or said (from the next opening)."),
-				FlagSetter(Bango::GraphEntryShowOnce))
-		]
-		+ SHorizontalBox::Slot()
-		.AutoWidth()
-		.VAlign(VAlign_Center)
-		.Padding(2, 0, 0, 0)
-		[
-			MakeFlagToggle(bFallback, LOCTEXT("EntryRow_Fallback", "fallback"),
-				bPrompt ? LOCTEXT("EntryRow_FallbackTipPrompt", "Fallback: shown only when no other option can be. Fallbacks go in the last slot.")
-					: LOCTEXT("EntryRow_FallbackTip", "Fallback: eligible only when no other line is. Fallbacks go in the last slot."),
-				FlagSetter(Bango::GraphEntryFallback))
 		];
 
 	const bool bDim = InArgs._bDisabled || (InArgs._bHasDebug && !InArgs._bDebugPassed);
@@ -1202,6 +1324,14 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 						.VAlign(VAlign_Center)
 						[
 							InArgs._ConditionWidget.IsValid() ? InArgs._ConditionWidget.ToSharedRef() : SNullWidget::NullWidget
+						]
+						// The flags (once, show once, fallback), as one dropdown button.
+						+ SHorizontalBox::Slot()
+						.AutoWidth()
+						.VAlign(VAlign_Center)
+						.Padding(6, 0, 0, 0)
+						[
+							MakeFlagsCombo(Flags, bPrompt, SetFlag)
 						]
 					]
 					+ SVerticalBox::Slot()
