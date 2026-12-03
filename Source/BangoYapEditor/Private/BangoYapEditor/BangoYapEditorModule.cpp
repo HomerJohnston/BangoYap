@@ -9,6 +9,20 @@
 
 #define LOCTEXT_NAMESPACE "BangoYapEditor"
 
+namespace BangoYapEditorModulePrivate
+{
+	/**
+	 * TEMPORARY (2026-12-03): false leaves Speech and Prompts undecorated, to see BangoScripts' own slot entry rows (and
+	 * its plain node, without BangoYap's header). Set back to true to use BangoYap's rows again.
+	 */
+	constexpr bool bDecorateEntryBlocks = true;
+
+	bool ShouldDecorateBlock(const FString& Command)
+	{
+		return bDecorateEntryBlocks || !(Command == TEXT("Speech") || Command == TEXT("Prompts"));
+	}
+}
+
 /**
  * The BangoYap editor module: draws BangoYap's commands in the Bango graph editor like Yap's Flow dialogue node
  * (node decorators; BangoYap Graph Nodes Plan, in the project).
@@ -29,7 +43,10 @@ public:
 		const TSharedRef<FBangoYapBlockDecorator> BlockDecorator = MakeShared<FBangoYapBlockDecorator>();
 		for (const FString& Command : FBangoYapBlockDecorator::GetCommandNames())
 		{
-			Bango::RegisterNodeDecorator(Command, BlockDecorator);
+			if (BangoYapEditorModulePrivate::ShouldDecorateBlock(Command))
+			{
+				Bango::RegisterNodeDecorator(Command, BlockDecorator);
+			}
 		}
 
 		// The names offered after @ (completion, the graph's name picker) that have no actor in the level: the
@@ -63,7 +80,10 @@ public:
 			}
 			for (const FString& Command : FBangoYapBlockDecorator::GetCommandNames())
 			{
-				Bango::UnregisterNodeDecorator(Command);
+				if (BangoYapEditorModulePrivate::ShouldDecorateBlock(Command))
+				{
+					Bango::UnregisterNodeDecorator(Command);
+				}
 			}
 		}
 
