@@ -23,7 +23,7 @@ public:
 	SLATE_END_ARGS()
 
 	/** How far the line starts in from the node's edge, under its entry's header (the drag style's StatementIndent: the same). */
-	static constexpr float StatementIndent = 12.0f;
+	static constexpr float StatementIndent = 9.0f;
 
 	/**
 	 * A new line for entry Entry: a Say with a new line ID, said by the speaker of the entry's line, else the nearest

@@ -136,12 +136,15 @@ public:
 	static constexpr int32 PortraitBorder = 2;
 	static constexpr int32 RowHeight = 72;
 	static constexpr int32 RowWidth = 360;
+	/** The mood icon over the portrait's bottom-left corner, and how far it hangs past that corner (left and down). */
+	static constexpr int32 MoodIconSize = 16;
+	static constexpr int32 MoodIconOverhang = 2;
 
 private:
+	/** The speaker's portrait (a button picking the speaker), with the mood icon over its bottom-left corner. */
 	TSharedRef<SWidget> MakeSpeaker();
-	TSharedRef<SWidget> MakeMoodColumn();
-	/** The column left of the portrait (as Yap's): the mood. */
-	TSharedRef<SWidget> MakeLeftColumn();
+	/** The mood icon (a button picking the mood, when it can be edited). */
+	TSharedRef<SWidget> MakeMoodIcon();
 	/** The progression toggles (interruptible, advance), over the text box's top-right corner. */
 	TSharedRef<SWidget> MakeProgression();
 	TSharedRef<SWidget> MakeTextColumn();

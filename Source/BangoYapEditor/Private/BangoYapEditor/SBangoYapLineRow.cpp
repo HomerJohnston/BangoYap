@@ -304,21 +304,6 @@ void SBangoYapLineRow::Construct(const FArguments& InArgs)
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot()
 				.AutoWidth()
-				.VAlign(VAlign_Center)
-				[
-					SNew(SBox)
-					.WidthOverride(32)
-					.HAlign(HAlign_Center)
-					[
-						SNew(SBangoYapDetailSwitch)
-						.HighDetail()
-						[
-							MakeLeftColumn()
-						]
-					]
-				]
-				+ SHorizontalBox::Slot()
-				.AutoWidth()
 				.VAlign(VAlign_Top)
 				[
 					SNew(SBangoYapDetailSwitch)
@@ -352,7 +337,7 @@ void SBangoYapLineRow::Construct(const FArguments& InArgs)
 			]
 			+ SVerticalBox::Slot()
 			.AutoHeight()
-			.Padding(32, 3, 0, 0)
+			.Padding(0, 3, 0, 0)
 			[
 				SNew(SBangoYapDetailSwitch)
 				.HighDetail()
@@ -412,12 +397,10 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeSpeaker()
 		.BorderSize(PortraitBorder)
 		.bPrompt(Data.bPrompt);
 
-	if (!CanEdit())
+	TSharedRef<SWidget> Speaker = Portrait;
+	if (CanEdit())
 	{
-		return Portrait;
-	}
-
-	return SAssignNew(SpeakerCombo, SComboButton)
+		Speaker = SAssignNew(SpeakerCombo, SComboButton)
 		.HasDownArrow(false)
 		.ButtonStyle(FAppStyle::Get(), "NoBorder")
 		.ContentPadding(0)
@@ -427,6 +410,21 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeSpeaker()
 		.ButtonContent()
 		[
 			Portrait
+		];
+	}
+
+	// The mood over the speaker's bottom-left corner, hanging MoodIconOverhang past it (left and down).
+	return SNew(SOverlay)
+		+ SOverlay::Slot()
+		[
+			Speaker
+		]
+		+ SOverlay::Slot()
+		.HAlign(HAlign_Left)
+		.VAlign(VAlign_Bottom)
+		.Padding(-MoodIconOverhang, 0, 0, -MoodIconOverhang)
+		[
+			MakeMoodIcon()
 		];
 }
 
@@ -456,7 +454,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeSpeakerMenu()
 	return Picker;
 }
 
-TSharedRef<SWidget> SBangoYapLineRow::MakeMoodColumn()
+TSharedRef<SWidget> SBangoYapLineRow::MakeMoodIcon()
 {
 	const bool bHasMood = !Data.Mood.IsEmpty();
 	const FString IconName = Data.bMoodIsLiteral ? Data.Mood : TEXT("Unknown");
@@ -480,15 +478,15 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeMoodColumn()
 	}
 
 	TSharedRef<SWidget> Icon = SNew(SBox)
-		.WidthOverride(22)
-		.HeightOverride(22)
+		.WidthOverride(MoodIconSize)
+		.HeightOverride(MoodIconSize)
 		.HAlign(HAlign_Center)
 		.VAlign(VAlign_Center)
 		[
 			SNew(SImage)
 			.Image(FBangoYapEditorStyle::GetMoodBrush(bHasMood ? IconName : FString()))
-			.DesiredSizeOverride(FVector2D(16, 16))
-			.ColorAndOpacity(bHasMood ? BangoYapColor::White_Trans : BangoYapColor::LightGray)
+			.DesiredSizeOverride(FVector2D(MoodIconSize, MoodIconSize))
+			.ColorAndOpacity(bHasMood ? BangoYapColor::White : BangoYapColor::LightGray)
 		];
 
 	if (!CanEdit() || !Data.bMoodIsLiteral)
@@ -507,11 +505,6 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeMoodColumn()
 		[
 			Icon
 		];
-}
-
-TSharedRef<SWidget> SBangoYapLineRow::MakeLeftColumn()
-{
-	return MakeMoodColumn();
 }
 
 TSharedRef<SWidget> SBangoYapLineRow::MakeMoodMenu()
