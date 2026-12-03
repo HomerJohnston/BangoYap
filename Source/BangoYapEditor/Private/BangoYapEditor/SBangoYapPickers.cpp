@@ -115,7 +115,7 @@ void SBangoYapCharacterPicker::RefreshList()
 	List->ClearChildren();
 
 	int32 Shown = 0;
-	for (const FLevelSpeaker& Speaker : GetLevelSpeakers())
+	for (const FLevelSpeaker& Speaker : GetSpeakerChoices())
 	{
 		const UYapCharacterAsset* Character = Speaker.Character.Get();
 		const FString Name = Character ? Character->GetCharacterName().ToString() : FString();
@@ -137,7 +137,7 @@ void SBangoYapCharacterPicker::RefreshList()
 		[
 			SNew(STextBlock)
 			.Text(Filter.IsEmpty()
-				? LOCTEXT("Picker_NoSpeakers", "No actors in the level can speak: give one a Bango ID (a name) and a Yap Character Component.")
+				? LOCTEXT("Picker_NoSpeakers", "No Yap characters in the project (Add > Yap > Yap Character), and no actors in the level with a Yap Character component.")
 				: LOCTEXT("Picker_NoMatch", "No speakers match."))
 			.ColorAndOpacity(BangoYapColor::LightGray)
 			.AutoWrapText(true)
@@ -147,17 +147,21 @@ void SBangoYapCharacterPicker::RefreshList()
 
 TSharedRef<SWidget> SBangoYapCharacterPicker::MakeSpeakerRow(const FLevelSpeaker& Speaker)
 {
-	const bool bSelected = Current.Kind == ECharacterRefKind::Entity && Current.Value.Equals(Speaker.EntityName, ESearchCase::CaseSensitive);
+	const bool bSelected = Current.Kind == ECharacterRefKind::Entity && Current.Value.Equals(Speaker.EntityName, ESearchCase::IgnoreCase);
 	const UYapCharacterAsset* Character = Speaker.Character.Get();
 
 	FCharacterRef Ref;
 	Ref.Kind = ECharacterRefKind::Entity;
 	Ref.Value = Speaker.EntityName;
 
-	// Its character's name, else the actor's label (an NPC with a custom ID).
-	const FText Subtitle = Character && !Character->GetCharacterName().IsEmpty()
-		? FText::Format(LOCTEXT("Picker_SpeakerCharacter", "{0} ({1})"), Character->GetCharacterName(), FText::FromName(Character->GetCharacterID()))
-		: FText::FromString(Speaker.ActorLabel);
+	// Its character's name (and, for an actor, its label), else the actor's label (an NPC with a custom ID).
+	FText Subtitle = FText::FromString(Speaker.ActorLabel);
+	if (Character && !Character->GetCharacterName().IsEmpty())
+	{
+		Subtitle = Speaker.ActorLabel.IsEmpty()
+			? Character->GetCharacterName()
+			: FText::Format(LOCTEXT("Picker_SpeakerActor", "{0} ({1})"), Character->GetCharacterName(), FText::FromString(Speaker.ActorLabel));
+	}
 
 	return SNew(SButton)
 		.ButtonStyle(FAppStyle::Get(), "SimpleButton")

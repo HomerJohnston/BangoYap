@@ -27,7 +27,7 @@ public:
 
 	/**
 	 * A new line for entry Entry: a Say with a new line ID, said by the speaker of the entry's line, else the nearest
-	 * entry's before it, else after it. As written in an entry (no ID: the entry's is its first argument).
+	 * entry's before it, else after it. Its text's key (a new line ID) is the entry's ID.
 	 */
 	static FString MakeNewStatementFor(const FBangoNodeDecoratorContext& Context, int32 Entry);
 
@@ -44,7 +44,7 @@ public:
 private:
 	TSharedRef<SWidget> MakeLine(const FBangoNodeDecoratorContext& Context);
 	TSharedRef<SWidget> MakeAddLine(const FBangoNodeDecoratorContext& Context);
-	/** A new line's text: a new line ID, said by Target (as written: @name; empty: the level's first speaker, else nil). */
+	/** A new line's text: a new line ID, said by Target (as written: @name; empty: the first speaker choice, else nil). */
 	static FString MakeStatementText(const FString& Target);
 	/** The speaker to give a line added to entry Entry: its line's, else the nearest entry's. */
 	static FString FindNewTarget(const FBangoNodeDecoratorContext& Context, int32 Entry);

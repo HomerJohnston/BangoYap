@@ -188,7 +188,7 @@ FString SBangoYapEntryStatements::MakeStatementText(const FString& Target)
 	FString Speaker = Target;
 	if (Speaker.IsEmpty())
 	{
-		const TArray<FLevelSpeaker> Speakers = GetLevelSpeakers();
+		const TArray<FLevelSpeaker> Speakers = GetSpeakerChoices();
 		Speaker = Speakers.Num() > 0 ? TEXT("@") + Speakers[0].EntityName : FString(TEXT("nil"));
 	}
 	return FString::Printf(TEXT("%s Say(TEXT(\"%s\", \"\"))"), *Speaker, *MakeLineID());

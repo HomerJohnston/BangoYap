@@ -9,9 +9,9 @@ class SEditableTextBox;
 class UYapCharacterAsset;
 
 /**
- * A speaker picker, as Yap's speaker menu: a search box and the level's actors that can speak (a Bango ID and a Yap
- * Character Component: portrait, @name and character). At its foot, the speaker as script text, for what the list
- * can't pick (an actor in another level, a variable).
+ * A speaker picker, as Yap's speaker menu: a search box, the project's characters (@HoJo: portrait, name) and the
+ * level's other actors that can speak (a Bango Yap Character component, named by its Bango name). At its foot,
+ * the speaker as script text, for what the list can't pick (an actor in another level, a variable).
  */
 class SBangoYapCharacterPicker : public SCompoundWidget
 {

@@ -86,12 +86,12 @@ private:
 };
 
 /**
- * One slot entry's row of a Speech or Prompts (Bango v0.156: `01 ID:000101 "santa" Say(...) -> label if (cond) <once>`;
+ * One slot entry's row of a Speech or Prompts (Bango v0.156: `01 @Santa Say(TEXT("XMS040", ...)) -> label if (cond) <once>`;
  * its rows, v0.157), on Yap's dark rounded panel: the slot's number in a badge (in the run mode's colour; a prompt's
  * in Yap's title colour; a fallback's grey; fainter for an alternate in the same slot as the entry above; type in it
  * to move the entry to another slot), the Say if / Skip if button and the condition box (the graph editor's own, from
  * FBangoNodeDecoratorContext::MakeEntryConditionWidget: typing, Tab, the hint Always, the red outline for an error);
- * under them, the entry's ID (faint, selectable to copy), its jump (`-> label`, typed) and its flags (once, show once,
+ * under them, the entry's ID (its line's text key; faint, selectable to copy), its jump (`-> label`, typed) and its flags (once, show once,
  * fallback: click to toggle). The entry's line is drawn under the row (SBangoYapEntryStatements).
  *
  * While the debugger follows a copy of the script with the block open: a row whose entry didn't pass is dimmed, and
@@ -104,7 +104,6 @@ public:
 		: _Entry(0)
 		, _Slot(1)
 		, _bContinuesSlot(false)
-		, _Id(0)
 		, _Flags(0)
 		, _bDisabled(false)
 		, _bHasDebug(false)
@@ -116,8 +115,12 @@ public:
 		/** Its slot's number; whether the entry above is in the same slot (this one's an alternate). */
 		SLATE_ARGUMENT(int32, Slot)
 		SLATE_ARGUMENT(bool, bContinuesSlot)
-		/** Its `ID:number`, its `-> label` (empty for none) and its flags (Bango::GraphEntryOnce, ...). */
-		SLATE_ARGUMENT(int32, Id)
+		/**
+		 * Its ID as shown: its line's text key (an entry keyed by its text, Bango request 19), else `ID:number`; empty
+		 * for a line with no key (shown red: it needs one). Then its `-> label` (empty for none) and its flags
+		 * (Bango::GraphEntryOnce, ...).
+		 */
+		SLATE_ARGUMENT(FString, IdText)
 		SLATE_ARGUMENT(FString, Goto)
 		SLATE_ARGUMENT(uint8, Flags)
 		SLATE_ARGUMENT(TSharedPtr<SWidget>, ConditionWidget)

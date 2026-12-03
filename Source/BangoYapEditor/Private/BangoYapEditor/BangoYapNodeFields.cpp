@@ -11,11 +11,11 @@
 #include "YapBase/YapMoodTags.h"
 #include "YapBase/YapSettings.h"
 #include "BangoYap/BangoYapSettings.h"
-#include "BangoIDActorComponent.h"
+#include "YapBase/YapCharacterComponent.h"
+#include "BangoActorRegistry.h"
 #include "Editor.h"
 #include "EngineUtils.h"
 #include "HAL/PlatformTime.h"
-#include "YapBase/YapCharacterComponent.h"
 
 namespace BangoYapEditorPrivate
 {
@@ -288,8 +288,13 @@ UYapCharacterAsset* BangoYapEditor::FindCharacter(const FCharacterRef& Ref)
 	{
 		return nullptr;
 	}
+	// As while playing: a Bango ID wins over a character ID.
 	const FLevelSpeaker* Speaker = FindLevelSpeaker(Ref.Value);
-	return Speaker ? Speaker->Character.Get() : nullptr;
+	if (Speaker && Speaker->Character.IsValid())
+	{
+		return Speaker->Character.Get();
+	}
+	return FindCharacter(FName(*Ref.Value));
 }
 
 namespace BangoYapEditorPrivate
@@ -317,19 +322,21 @@ namespace BangoYapEditorPrivate
 				return;
 			}
 
-			for (TActorIterator<AActor> It(EditorWorld); It; ++It)
+			// Named as Bango names them (its Bango ID name, else its character's ID: BangoYap's namer), keeping the
+			// actors that are Yap characters.
+			TArray<FBangoLevelEntityName> Names;
+			UBangoActorRegistry::GatherLevelEntityNames(*EditorWorld, Names);
+			for (const FBangoLevelEntityName& Entry : Names)
 			{
-				AActor* Actor = *It;
-				const UBangoIDActorComponent* ID = Actor ? Actor->FindComponentByClass<UBangoIDActorComponent>() : nullptr;
-				UYapCharacterComponent* Character = ID && !ID->BangoName.IsEmpty() ? Actor->FindComponentByClass<UYapCharacterComponent>() : nullptr;
-				if (!Character)
+				const UYapCharacterComponent* Character = UYapCharacterComponent::FindOn(Entry.Actor);
+				if (!Character || Entry.Name.IsNone())
 				{
 					continue;
 				}
 				BangoYapEditor::FLevelSpeaker& Speaker = Speakers.AddDefaulted_GetRef();
-				Speaker.EntityName = ID->BangoName.ToString();
+				Speaker.EntityName = Entry.Name.ToString();
 				Speaker.Character = Character->GetCharacterAsset();
-				Speaker.ActorLabel = Actor->GetActorLabel();
+				Speaker.ActorLabel = Entry.Actor->GetActorLabel();
 			}
 			Speakers.Sort([](const BangoYapEditor::FLevelSpeaker& A, const BangoYapEditor::FLevelSpeaker& B)
 			{
@@ -351,11 +358,33 @@ TArray<BangoYapEditor::FLevelSpeaker> BangoYapEditor::GetLevelSpeakers()
 	return BangoYapEditorPrivate::LevelSpeakers().Speakers;
 }
 
+TArray<BangoYapEditor::FLevelSpeaker> BangoYapEditor::GetSpeakerChoices()
+{
+	TArray<FLevelSpeaker> Choices;
+	TSet<FString> Names;
+	for (UYapCharacterAsset* Character : GetAllCharacters())
+	{
+		FLevelSpeaker& Choice = Choices.AddDefaulted_GetRef();
+		Choice.EntityName = Character->GetCharacterID().ToString();
+		Choice.Character = Character;
+		Names.Add(Choice.EntityName.ToLower());
+	}
+	for (const FLevelSpeaker& Speaker : GetLevelSpeakers())
+	{
+		if (!Names.Contains(Speaker.EntityName.ToLower()))
+		{
+			Names.Add(Speaker.EntityName.ToLower());
+			Choices.Add(Speaker);
+		}
+	}
+	return Choices;
+}
+
 const BangoYapEditor::FLevelSpeaker* BangoYapEditor::FindLevelSpeaker(const FString& EntityName)
 {
 	for (const FLevelSpeaker& Speaker : BangoYapEditorPrivate::LevelSpeakers().Speakers)
 	{
-		if (Speaker.EntityName.Equals(EntityName, ESearchCase::CaseSensitive))
+		if (Speaker.EntityName.Equals(EntityName, ESearchCase::IgnoreCase))
 		{
 			return &Speaker;
 		}

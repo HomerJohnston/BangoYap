@@ -1,8 +1,13 @@
+#include "BangoActorRegistry.h"
 #include "BangoNodeDecorator.h"
+#include "BangoYapNodeFields.h"
 #include "BangoYapBlockDecorator.h"
 #include "BangoYapEditorStyle.h"
 #include "BangoYapLineDecorator.h"
 #include "Modules/ModuleManager.h"
+#include "YapBase/YapCharacterAsset.h"
+
+#define LOCTEXT_NAMESPACE "BangoYapEditor"
 
 /**
  * The BangoYap editor module: draws BangoYap's commands in the Bango graph editor like Yap's Flow dialogue node
@@ -26,6 +31,25 @@ public:
 		{
 			Bango::RegisterNodeDecorator(Command, BlockDecorator);
 		}
+
+		// The names offered after @ (completion, the graph's name picker) that have no actor in the level: the
+		// project's characters, which can speak with no actor (a narrator). The level's speakers are Bango's own level
+		// names (BangoYap's namer, BangoYapEntities.cpp).
+		NameListerHandle = UBangoActorRegistry::AddEntityNameLister([](TArray<FBangoEntityNameInfo>& Out)
+		{
+			for (const BangoYapEditor::FLevelSpeaker& Speaker : BangoYapEditor::GetSpeakerChoices())
+			{
+				if (!Speaker.ActorLabel.IsEmpty() || BangoYapEditor::FindLevelSpeaker(Speaker.EntityName))
+				{
+					continue; // in the level: Bango lists it
+				}
+				FBangoEntityNameInfo& Info = Out.AddDefaulted_GetRef();
+				Info.Name = FName(*Speaker.EntityName);
+				const UYapCharacterAsset* Character = Speaker.Character.Get();
+				const FText Name = Character && !Character->GetCharacterName().IsEmpty() ? Character->GetCharacterName() : FText::FromString(Speaker.ActorLabel);
+				Info.Description = FText::Format(LOCTEXT("EntityName_Speaker", "Yap character {0}"), Name.IsEmpty() ? FText::FromString(Speaker.EntityName) : Name);
+			}
+		});
 	}
 
 	virtual void ShutdownModule() override
@@ -43,8 +67,16 @@ public:
 			}
 		}
 
+		UBangoActorRegistry::RemoveEntityNameLister(NameListerHandle);
+		NameListerHandle.Reset();
+
 		FBangoYapEditorStyle::Shutdown();
 	}
+
+private:
+	FDelegateHandle NameListerHandle;
 };
 
 IMPLEMENT_MODULE(FBangoYapEditorModule, BangoYapEditor)
+
+#undef LOCTEXT_NAMESPACE

@@ -57,7 +57,7 @@ struct FBangoYapLineData
 
 /**
  * A speaker's portrait as Yap's dialogue node draws it: the mood's portrait (or the default one) in a thick rounded
- * border of the character's colour. The character is the one the actor's Yap Character Component names, found in the
+ * border of the character's colour. The character is the one the actor's Bango Yap Character component names, found in the
  * level open in the editor; shows what it can otherwise (@name, a variable).
  */
 class SBangoYapPortrait : public SCompoundWidget

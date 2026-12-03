@@ -1,21 +1,23 @@
 // BangoYap's Bango commands (BangoYap Design, in the project): dialogue written in scripts, played by YapBase.
 //
-//   Speech(RunMode, Config, Interruptible, Advance) { 01 ID:000056 guy Say("Hi."); ... }   lines, by slot entries
-//   @speaker Say(ID, Text, Mood, TimeMode, Padding, Interruptible, Advance, TitleText);       an entry's line (its
-//       ID first: the entry's), in a Speech's or Prompts' entries; or in an ordinary Speech block, or on its own
+//   Speech(RunMode, Config, Interruptible, Advance) { 01 @Guy Say(TEXT("AAA001", "Hi.")); ... }   lines, by slot entries
+//   @speaker Say(Text, Mood, TimeMode, Padding, Interruptible, Advance, TitleText);       an entry's line (its text's
+//       key is the entry's ID), in a Speech's or Prompts' entries; or in an ordinary Speech block, or on its own
 //   Conversation(Name) { ... }                                      speech in it is the conversation's
-//   Prompts(Config) { 01 ID:000057 guy Say("Who are you?") -> who; ... }   the player picks one of its slots' lines
+//   Prompts(Config) { 01 @Guy Say(TEXT("AAA002", "Who are you?")) -> who; ... }   the player picks one of its slots' lines
 //
-// Slot entries (Bango v0.156): an entry is one line, `<slot> ID:<n> Speaker Say(...) [-> label] [if (...)] [<once>]`;
-// each slot's candidate is its first eligible entry. A Speech plays each slot's candidate in turn (run all), the
+// Slot entries (Bango v0.156): an entry is one line, `<slot> Speaker Say(TEXT("KEY", ...)) [-> label] [if (...)] [<once>]`,
+// its ID its text's key (Bango request 19: no `ID:`, and an entry's text must have a key); each slot's candidate
+// is its first eligible entry. A Speech plays each slot's candidate in turn (run all), the
 // first (select one), or one eligible entry at random (select random); Prompts shows each slot's candidate, watched,
 // and runs the one picked: its speaker says it, then its `->` jumps.
 //   @character SetSpeechFocus(@other);                              who the character talks to (saved)
 //   @character ClearSpeechFocus();                                  they talk to no one
 //   GetSpeechFocus(@character) -> entity                            who they talk to (nil: no one)
 //
-// A character is an entity: an actor with a Yap Character Component (@hojo). A line is directed at its speaker's speech
-// focus (SetSpeechFocus), taken when the line starts and kept with it. There's one text per line: a child-safe version
+// A character is an entity: an actor with a Yap Character component (@HoJo: named by its character ID, or by its
+// Bango ID name if it has one), or a name no actor has, looked up as a character's ID (a narrator).
+// A line is directed at its speaker's speech focus (SetSpeechFocus), taken when the line starts and kept with it. There's one text per line: a child-safe version
 // is a localization (English to a child-safe English, say), not a second text. Numbered settings start at 1; nil or
 // left out is the default, and 0 is an error.
 //
@@ -31,12 +33,13 @@
 #include "BangoLog.h"
 #include "BangoTypes.h"
 #include "BangoYap/BangoYapLog.h"
+#include "YapBase/YapCharacterComponent.h"
 #include "BangoYap/BangoYapSubsystem.h"
 #include "Engine/World.h"
 #include "Internationalization/Text.h"
 #include "BangoActorRegistry.h"
 #include "GameFramework/Actor.h"
-#include "YapBase/YapCharacterComponent.h"
+#include "YapBase/YapCharacterAsset.h"
 #include "YapBase/YapCharacterManager.h"
 #include "YapBase/YapSettings.h"
 #include "YapBase/YapSpeechConfig.h"
@@ -126,7 +129,7 @@ namespace BangoYapPrivate
 
 	struct FLineRecord
 	{
-		/** The speaker's key ('@' and its entity's name), and who it's said to (the speaker's focus when it started). */
+		/** The speaker's entity name, and who it's said to (the speaker's focus when it started), as entity names. */
 		FString Speaker;
 		FString DirectedAt;
 		FString LineID;
@@ -295,50 +298,20 @@ namespace BangoYapPrivate
 
 	// ---- Characters: entities
 	//
-	// A character is an entity: an actor that has a Yap Character Component (@hojo). Kept in a line's saved state as a
-	// *speaker key*: '@' and the entity's name, which Bango keeps through saving and loading (the component's character
-	// ID may be made up each play); speech focus keeps entity names (UBangoYapSubsystem). A key becomes a character ID
-	// each time a line starts (KeyToCharacterID).
+	// A speaker is an entity (@HoJo): an actor with a Yap Character component (YapBase's UYapCharacterComponent; named
+	// by its character ID unless it has a Bango ID name: BangoYapEntities.h), or a name no actor has, looked up as a
+	// character ID (a narrator, a voice on the phone). Kept (in a line's saved state, and in speech focus) by entity name, which Bango
+	// keeps through saving and loading; found again, as a character ID and an actor, each time a line starts.
 
-	static const TCHAR EntityKeyPrefix = TEXT('@');
-
-	static bool IsEntityKey(const FString& Key) { return Key.Len() > 1 && Key[0] == EntityKeyPrefix; }
-
-	/** The Yap Character Component an entity stands for: the actor's, or the entity itself if it's one. */
-	static UYapCharacterComponent* FindCharacterComponent(const FBangoCommandCall& Call, const FString& EntityName, FString& OutError)
+	/** A speaker found: its character ID, and its actor (null for a character with none). */
+	struct FResolvedSpeaker
 	{
-		UBangoActorRegistry* Registry = Call.WorldContext ? UBangoActorRegistry::Get(Call.WorldContext) : nullptr;
-		UObject* Object = Registry ? Registry->FindEntity(EntityName) : nullptr;
-		if (!Object)
-		{
-			OutError = FString::Printf(TEXT("%s isn't here, so it can't speak."), *Bango::GetEntityDisplayName(EntityName));
-			return nullptr;
-		}
+		FName CharacterID;
+		AActor* Actor = nullptr;
+	};
 
-		if (UYapCharacterComponent* Component = Cast<UYapCharacterComponent>(Object))
-		{
-			return Component;
-		}
-
-		AActor* Actor = Cast<AActor>(Object);
-		if (!Actor)
-		{
-			if (const UActorComponent* OtherComponent = Cast<UActorComponent>(Object))
-			{
-				Actor = OtherComponent->GetOwner();
-			}
-		}
-
-		UYapCharacterComponent* Component = Actor ? Actor->FindComponentByClass<UYapCharacterComponent>() : nullptr;
-		if (!Component)
-		{
-			OutError = FString::Printf(TEXT("%s has no Yap Character Component, so it can't speak."), *Bango::GetEntityDisplayName(EntityName));
-		}
-		return Component;
-	}
-
-	/** The speaker key for an entity value, checked to have a Yap Character Component (What says which, for errors: "The speaker"). */
-	static bool ValueToSpeakerKey(const FBangoCommandCall& Call, const FBangoValue& Value, const TCHAR* What, FString& OutKey, FString& OutError)
+	/** The entity name in a value that should be a character (What says which, for errors: "The speaker"). */
+	static bool ValueToEntityName(const FBangoValue& Value, const TCHAR* What, FName& OutName, FString& OutError)
 	{
 		if (Value.IsNil())
 		{
@@ -347,41 +320,61 @@ namespace BangoYapPrivate
 		}
 		if (Value.GetType() != FBangoType::Entity())
 		{
-			OutError = FString::Printf(TEXT("%s is a %s: it should be an actor with a Yap Character Component (an entity, @name)."), What, *Value.GetType().ToString());
+			OutError = FString::Printf(TEXT("%s is a %s: it should be a character (an entity, @name)."), What, *Value.GetType().ToString());
 			return false;
 		}
-
-		const FString& EntityName = Value.GetEntityName();
-		if (!FindCharacterComponent(Call, EntityName, OutError))
-		{
-			OutError = FString::Printf(TEXT("%s: %s"), What, *OutError);
-			return false;
-		}
-		OutKey = FString(1, &EntityKeyPrefix) + EntityName;
+		OutName = Value.GetEntity();
 		return true;
 	}
 
-	/** The character ID a speaker key stands for now (empty key: None). */
-	static bool KeyToCharacterID(const FBangoCommandCall& Call, const FString& Key, FName& OutID, FString& OutError)
+	/** The character and actor an entity name stands for now (None: no one). */
+	static bool ResolveSpeaker(const FBangoCommandCall& Call, FName EntityName, const TCHAR* What, FResolvedSpeaker& OutSpeaker, FString& OutError)
 	{
-		if (Key.IsEmpty())
+		OutSpeaker = FResolvedSpeaker();
+		if (EntityName.IsNone())
 		{
-			OutID = NAME_None;
 			return true;
 		}
-		if (!IsEntityKey(Key))
+
+		UBangoActorRegistry* Registry = Call.WorldContext ? UBangoActorRegistry::Get(Call.WorldContext) : nullptr;
+		if (UObject* Object = Registry ? Registry->FindEntity(EntityName) : nullptr)
 		{
-			OutError = FString::Printf(TEXT("'%s' isn't a character: characters are entities (@name)."), *Key);
-			return false;
+			AActor* Actor = Cast<AActor>(Object);
+			if (!Actor)
+			{
+				if (const UActorComponent* Component = Cast<UActorComponent>(Object))
+				{
+					Actor = Component->GetOwner();
+				}
+			}
+			UYapCharacterComponent* Character = UYapCharacterComponent::FindOn(Actor);
+			if (!Character)
+			{
+				OutError = FString::Printf(TEXT("%s (%s) has no Yap Character component, so it isn't a character."), What, *Bango::GetEntityDisplayName(EntityName));
+				return false;
+			}
+			// An identity with no ID of its own (an NPC with only a Character Definition) is the character its entity name names.
+			OutSpeaker.CharacterID = Character->EnsureRegistered(EntityName);
+			if (OutSpeaker.CharacterID.IsNone())
+			{
+				OutError = FString::Printf(TEXT("%s (%s) has no character ID: give its Yap Character a character or a custom ID."), What, *Bango::GetEntityDisplayName(EntityName));
+				return false;
+			}
+			OutSpeaker.Actor = Actor;
+			return true;
 		}
 
-		UYapCharacterComponent* Component = FindCharacterComponent(Call, Key.RightChop(1), OutError);
-		if (!Component)
+		// No actor: a character with that ID can still speak (a narrator, a voice on the phone).
+		UYapCharacterManager* Characters = Call.WorldContext ? UYapCharacterManager::Get(Call.WorldContext) : nullptr;
+		FString LookUpError;
+		if (const UYapCharacterAsset* Character = Characters ? Characters->LookUpCharacter(EntityName, LookUpError) : nullptr)
 		{
-			return false;
+			OutSpeaker.CharacterID = Character->GetCharacterID();
+			return true;
 		}
-		OutID = Component->GetCharacterID();
-		return true;
+
+		OutError = FString::Printf(TEXT("%s (%s) isn't here, and isn't a Yap character's ID, so it can't speak."), What, *Bango::GetEntityDisplayName(EntityName));
+		return false;
 	}
 
 	/** The speaker (the line's target, an entity), and who it's said to: the speaker's speech focus, as it is now. */
@@ -392,15 +385,20 @@ namespace BangoYapPrivate
 			OutError = TEXT("The line has no speaker.");
 			return false;
 		}
-		if (!ValueToSpeakerKey(Call, Call.Target, TEXT("The speaker"), Line.Speaker, OutError))
+
+		FName Speaker;
+		FResolvedSpeaker Resolved;
+		if (!ValueToEntityName(Call.Target, TEXT("The speaker"), Speaker, OutError)
+			|| !ResolveSpeaker(Call, Speaker, TEXT("The speaker"), Resolved, OutError))
 		{
 			return false;
 		}
+		Line.Speaker = Speaker.ToString();
 
 		// Kept with the line, so a saved line keeps it.
 		UBangoYapSubsystem* BangoYap = GetBangoYap(Call);
-		const FName Focus = BangoYap ? BangoYap->GetSpeechFocus(FName(*Call.Target.GetEntityName())) : NAME_None;
-		Line.DirectedAt = Focus.IsNone() ? FString() : FString(1, &EntityKeyPrefix) + Focus.ToString();
+		const FName Focus = BangoYap ? BangoYap->GetSpeechFocus(Speaker) : NAME_None;
+		Line.DirectedAt = Focus.IsNone() ? FString() : Focus.ToString();
 		return true;
 	}
 
@@ -464,12 +462,18 @@ namespace BangoYapPrivate
 			}
 		}
 
-		// Characters named by entity are found again now (their IDs can change between plays and after a load).
-		if (!KeyToCharacterID(Call, Line.Speaker, OutRequest.Speaker, OutError)
-			|| !KeyToCharacterID(Call, Line.DirectedAt, OutRequest.DirectedAt, OutError))
+		// Found again now: who an entity is can change between plays, and after a load.
+		FResolvedSpeaker Speaker;
+		FResolvedSpeaker DirectedAt;
+		if (!ResolveSpeaker(Call, Line.Speaker.IsEmpty() ? NAME_None : FName(*Line.Speaker), TEXT("The speaker"), Speaker, OutError)
+			|| !ResolveSpeaker(Call, Line.DirectedAt.IsEmpty() ? NAME_None : FName(*Line.DirectedAt), TEXT("Who it's said to"), DirectedAt, OutError))
 		{
 			return false;
 		}
+		OutRequest.Speaker = Speaker.CharacterID;
+		OutRequest.SpeakerActor = Speaker.Actor;
+		OutRequest.DirectedAt = DirectedAt.CharacterID;
+		OutRequest.DirectedAtActor = DirectedAt.Actor;
 		OutRequest.LineID = Line.LineID.IsEmpty() ? NAME_None : FName(*Line.LineID);
 		// One text: a child-safe version is a localization of it (YapBase uses the mature text when there's no child-safe one).
 		OutRequest.MatureText = Line.Text;
@@ -650,7 +654,7 @@ namespace BangoYapPrivate
 			.Entries(/*bOptional*/ true)
 			.EntriesHold(TEXT("Say"))
 			.InCategory(Category)
-			.Describe(TEXT("A group of lines, said one after another (run all), or one of them (select one, select random). In a Conversation block, they're part of the conversation; otherwise free speech. Its block is a list of slot entries, one line each (01 ID:000056 guybrush Say(\"Hi.\") if (...) <once>;): run all says each slot's candidate (its first eligible entry) in turn, checked again after each, select one the first slot's that has one, select random one eligible entry. An ordinary block of Say lines works too."));
+			.Describe(TEXT("A group of lines, said one after another (run all), or one of them (select one, select random). In a Conversation block, they're part of the conversation; otherwise free speech. Its block is a list of slot entries, one line each (01 @Guybrush Say(TEXT(\"AAA001\", \"Hi.\")) if (...) <once>;): run all says each slot's candidate (its first eligible entry) in turn, checked again after each, select one the first slot's that has one, select random one eligible entry. An ordinary block of Say lines works too."));
 
 		Command.Start = [](FBangoCommandCall& Call)
 		{
@@ -797,8 +801,8 @@ namespace BangoYapPrivate
 	// @speaker Say(ID, Text, ...);
 
 	/**
-	 * A Say's line from its speaker (LineCall's target) and arguments (LineCall's: the ID first, then the text, the
-	 * settings, and the title, for a prompt's option). Used for a Say's own call, and for a Prompts' entries (a copy of
+	 * A Say's line from its speaker (LineCall's target) and arguments (LineCall's: the text, the settings, and the
+	 * title, for a prompt's option). Used for a Say's own call, and for a Prompts' entries (a copy of
 	 * its call with the entry's worked-out target and arguments).
 	 */
 	static bool ReadLine(const FBangoCommandCall& LineCall, FLineRecord& Line, FString& OutError)
@@ -808,30 +812,24 @@ namespace BangoYapPrivate
 			return false;
 		}
 
-		const FBangoValue* Text = Arg(LineCall, 1);
+		const FBangoValue* Text = Arg(LineCall, 0);
 		if (!Text)
 		{
 			OutError = TEXT("The line's text is nil.");
 			return false;
 		}
 		Line.Text = Text->GetText();
-		// The line's ID (for voice-over) is its text's key; a text without one, the entry's ID.
+		// The line's ID (for voice-over) is its text's key, which is its entry's ID too (an invariant text has none:
+		// it can't be an entry).
 		Line.LineID = GetLineID(Line.Text);
-		if (Line.LineID.IsEmpty())
-		{
-			if (const FBangoValue* Id = Arg(LineCall, 0))
-			{
-				Line.LineID = FString::FromInt(Id->GetInt());
-			}
-		}
 
-		if (!ReadLineSettings(LineCall, 2, Line, OutError))
+		if (!ReadLineSettings(LineCall, 1, Line, OutError))
 		{
 			return false;
 		}
 
 		// The title (what the player picks, as a prompt's option).
-		if (const FBangoValue* Title = Arg(LineCall, 7))
+		if (const FBangoValue* Title = Arg(LineCall, 6))
 		{
 			Line.TitleText = Title->GetText();
 		}
@@ -842,15 +840,16 @@ namespace BangoYapPrivate
 	{
 		FBangoCommandSignature Signature = FBangoCommandSignature::Make(TEXT("Say"))
 			.Target(FBangoType::Entity())
-			.Param(TEXT("ID"), FBangoType::Int(), TEXT("The entry's ID (an entry gets it by itself, from its line's ID:); the line's ID when its text has no key"))
-			.Param(TEXT("Text"), FBangoType::Text(), TEXT("What's said; its key is the line's ID"))
+			.Param(TEXT("Text"), FBangoType::Text(), TEXT("What's said; its key is the line's ID (and, as an entry, the entry's ID)"))
 			.Optional();
 		AddLineSettings(Signature);
 		Signature
 			.Param(TEXT("TitleText"), FBangoType::Text(), TEXT("As a prompt's option: what the player picks; nil: the text")).MayBeNil()
 			.Inside(TEXT("Speech"), /*bOptional*/ true)
+			// As an entry, its text's key is the entry's ID (no ID:), so an entry's line needs a keyed text.
+			.EntryIdFromTextKey(TEXT("Text"))
 			.InCategory(Category)
-			.Describe(TEXT("A line said by a character (an actor with a Yap Character Component), to whoever they're talking to (SetSpeechFocus). An entry of a Speech (one of its lines) or of Prompts (one of its options, said when picked), which gives it its ID; also in an ordinary Speech block, or on its own, as if in Speech(RUN_ALL)."));
+			.Describe(TEXT("A line said by a character (@HoJo), to whoever they're talking to (SetSpeechFocus). An entry of a Speech (one of its lines) or of Prompts (one of its options, said when picked), its text's key its ID; also in an ordinary Speech block, or on its own, as if in Speech(RUN_ALL)."));
 
 		FBangoCommand Command;
 		Command.Signature = Signature;
@@ -1107,7 +1106,7 @@ namespace BangoYapPrivate
 	}
 
 	// ============================================================================================
-	// Prompts(Config) { 01 ID:000056 guybrush Say("Hi.") -> hi if (...) <once>; ... }
+	// Prompts(Config) { 01 @Guybrush Say(TEXT("AAA001", "Hi.")) -> hi if (...) <once>; ... }
 
 	/** Whether an entry of a Prompts is one of its options now: its slot's candidate. */
 	static bool IsShownOption(const FBangoCommandCall& Call, int32 Entry)
@@ -1177,7 +1176,7 @@ namespace BangoYapPrivate
 				FLineRecord Line;
 				if (!ReadLine(LineCall, Line, Error))
 				{
-					return Call.Fail(FString::Printf(TEXT("Prompts, entry %d: %s"), Call.GetEntryId(Entry), *Error));
+					return Call.Fail(FString::Printf(TEXT("Prompts, entry %s: %s"), *Call.GetEntryKey(Entry), *Error));
 				}
 				Line.ConfigName = Header.ConfigName;
 				if (!IsShownOption(Call, Entry))
@@ -1189,7 +1188,7 @@ namespace BangoYapPrivate
 				bool bWaiting = false;
 				if (!BuildRequest(Call, Line, EntryRequest, bWaiting, Error))
 				{
-					return Call.Fail(FString::Printf(TEXT("Prompts, entry %d: %s"), Call.GetEntryId(Entry), *Error));
+					return Call.Fail(FString::Printf(TEXT("Prompts, entry %s: %s"), *Call.GetEntryKey(Entry), *Error));
 				}
 			}
 
@@ -1323,27 +1322,11 @@ namespace BangoYapPrivate
 	// ============================================================================================
 	// @character SetSpeechFocus(@other);, @character ClearSpeechFocus(); and GetSpeechFocus(@character) -> entity
 
-	/** A focus command's character (an entity) as a speaker key, checked to be a known character. */
-	static bool ReadFocusCharacter(const FBangoCommandCall& Call, UYapCharacterManager& Characters, const FBangoValue& Value, const TCHAR* What, FString& OutKey, FString& OutError)
+	/** A focus command's character: its entity name, checked to be a character. */
+	static bool ReadFocusCharacter(const FBangoCommandCall& Call, const FBangoValue& Value, const TCHAR* What, FName& OutName, FString& OutError)
 	{
-		if (!ValueToSpeakerKey(Call, Value, What, OutKey, OutError))
-		{
-			return false;
-		}
-
-		FName CharacterID;
-		if (!KeyToCharacterID(Call, OutKey, CharacterID, OutError))
-		{
-			return false;
-		}
-
-		FString LookUpError;
-		if (!Characters.LookUpCharacter(CharacterID, LookUpError))
-		{
-			OutError = FString::Printf(TEXT("%s: %s"), What, *LookUpError);
-			return false;
-		}
-		return true;
+		FResolvedSpeaker Resolved;
+		return ValueToEntityName(Value, What, OutName, OutError) && ResolveSpeaker(Call, OutName, What, Resolved, OutError);
 	}
 
 	static void RegisterSpeechFocus()
@@ -1352,22 +1335,21 @@ namespace BangoYapPrivate
 			FBangoCommand Command;
 			Command.Signature = FBangoCommandSignature::Make(TEXT("SetSpeechFocus"))
 				.Target(FBangoType::Entity())
-				.Param(TEXT("Character"), FBangoType::Entity(), TEXT("Who the target character talks to (an actor with a Yap Character Component)"))
+				.Param(TEXT("Character"), FBangoType::Entity(), TEXT("Who the target character talks to (@name)"))
 				.InCategory(Category)
-				.Describe(TEXT("Sets who a character (an actor with a Yap Character Component) is talking to: their lines are directed at them, until it's changed (or ClearSpeechFocus)."));
+				.Describe(TEXT("Sets who a character (@name) is talking to: their lines are directed at them, until it's changed (or ClearSpeechFocus)."));
 
 			Command.Start = [](FBangoCommandCall& Call)
 			{
-				UYapCharacterManager* Characters = Call.WorldContext ? UYapCharacterManager::Get(Call.WorldContext) : nullptr;
 				UBangoYapSubsystem* BangoYap = GetBangoYap(Call);
-				if (!Characters || !BangoYap)
+				if (!BangoYap)
 				{
 					return Call.Fail(NoYapError);
 				}
 
-				FString CharacterKey;
+				FName CharacterKey;
 				FString Error;
-				if (!ReadFocusCharacter(Call, *Characters, Call.Target, TEXT("The character"), CharacterKey, Error))
+				if (!ReadFocusCharacter(Call, Call.Target, TEXT("The character"), CharacterKey, Error))
 				{
 					return Call.Fail(Error);
 				}
@@ -1378,8 +1360,8 @@ namespace BangoYapPrivate
 					return Call.Fail(TEXT("Who they talk to is nil. To have them talk to no one, use ClearSpeechFocus."));
 				}
 
-				FString FocusKey;
-				if (!ReadFocusCharacter(Call, *Characters, *Focus, TEXT("Who they talk to"), FocusKey, Error))
+				FName FocusKey;
+				if (!ReadFocusCharacter(Call, *Focus, TEXT("Who they talk to"), FocusKey, Error))
 				{
 					return Call.Fail(Error);
 				}
@@ -1388,8 +1370,7 @@ namespace BangoYapPrivate
 					return Call.Fail(TEXT("A character can't talk to themselves (SetSpeechFocus)."));
 				}
 
-				// Kept by entity name (the subsystem's, as scripts write them without the @).
-				BangoYap->SetSpeechFocus(FName(*CharacterKey.RightChop(1)), FName(*FocusKey.RightChop(1)));
+				BangoYap->SetSpeechFocus(CharacterKey, FocusKey);
 				return EBangoCommandResult::Done;
 			};
 
@@ -1415,8 +1396,8 @@ namespace BangoYapPrivate
 					return Call.Fail(TEXT("The character is nil."));
 				}
 
-				// No check that the actor is here: clearing a focus that isn't there does nothing.
-				BangoYap->SetSpeechFocus(FName(*Call.Target.GetEntityName()), NAME_None);
+				// Not checked to be here: clearing a focus that isn't there does nothing.
+				BangoYap->SetSpeechFocus(Call.Target.GetEntity(), NAME_None);
 				return EBangoCommandResult::Done;
 			};
 
@@ -1426,7 +1407,7 @@ namespace BangoYapPrivate
 		{
 			FBangoCommand Command;
 			Command.Signature = FBangoCommandSignature::Make(TEXT("GetSpeechFocus"))
-				.Param(TEXT("Character"), FBangoType::Entity(), TEXT("The character (an actor with a Yap Character Component)"))
+				.Param(TEXT("Character"), FBangoType::Entity(), TEXT("The character (@name)"))
 				.Returns(FBangoType::Entity())
 				.InCategory(Category)
 				.Describe(TEXT("Who a character is talking to, or nil if no one (SetSpeechFocus)."));
@@ -1445,8 +1426,8 @@ namespace BangoYapPrivate
 					return Call.Fail(TEXT("The character is nil."));
 				}
 
-				const FName Focus = BangoYap->GetSpeechFocus(FName(*Character->GetEntityName()));
-				Call.Result = Focus.IsNone() ? FBangoValue::MakeNil(FBangoType::Entity()) : FBangoValue::MakeEntity(Focus.ToString());
+				const FName Focus = BangoYap->GetSpeechFocus(Character->GetEntity());
+				Call.Result = Focus.IsNone() ? FBangoValue::MakeNil(FBangoType::Entity()) : FBangoValue::MakeEntity(Focus);
 				return EBangoCommandResult::Done;
 			};
 

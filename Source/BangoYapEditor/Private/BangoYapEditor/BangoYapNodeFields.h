@@ -19,7 +19,7 @@ namespace BangoYapEditor
 	{
 		/** Not there, or `nil`. */
 		None,
-		/** An actor with a Yap Character Component: `@elf` (Value is the entity name, without the @). */
+		/** A character: `@HoJo` (a Yap character's ID) or `@elf` (an actor's Bango ID). Value is the name, without the @. */
 		Entity,
 		/** A variable (`hojo`): its value isn't known in the editor. */
 		Variable,
@@ -80,25 +80,35 @@ namespace BangoYapEditor
 	/** The project's character with this ID (its Character ID, or its asset's name), loading it if need be. */
 	UYapCharacterAsset* FindCharacter(FName CharacterID);
 
-	/** The project character a reference names: an entity's, if it's in the level and its Yap Character Component has one. */
+	/**
+	 * The project character a reference names: the one on the Yap Character component of the open level's actor with
+	 * that name, else the character asset with that ID (an actor with a Yap Character is named by its character ID,
+	 * unless it has a Bango ID name; a name no actor has is a character ID while playing).
+	 */
 	UYapCharacterAsset* FindCharacter(const FCharacterRef& Ref);
 
-	/** An actor in the editor's level that can speak: it has a Bango ID (a name) and a Yap Character Component. */
+	/**
+	 * A speaker a line can name: a project character (`@HoJo`), or an actor in the editor's level with a Yap Character
+	 * component, named as Bango names it (its Bango ID name, else its character ID).
+	 */
 	struct FLevelSpeaker
 	{
-		/** Its Bango ID name, without the @. */
+		/** The name scripts write after the @. */
 		FString EntityName;
-		/** Its project character, if its component has one (an NPC with a custom ID has none). */
+		/** Its project character, if it has one (an NPC with a custom ID has none). */
 		TWeakObjectPtr<UYapCharacterAsset> Character;
-		/** The actor's label in the editor. */
+		/** For an actor in the level: its label in the editor; empty for a project character. */
 		FString ActorLabel;
 	};
 
-	/** The level's speakers, by entity name (found again at most once a second). */
+	/** The level's actors that can speak (found again at most once a second). */
 	TArray<FLevelSpeaker> GetLevelSpeakers();
 
 	/** The level's speaker with this entity name, if there is one. */
 	const FLevelSpeaker* FindLevelSpeaker(const FString& EntityName);
+
+	/** Every speaker a line can name: the project's characters, then the level's other speakers, each name once. */
+	TArray<FLevelSpeaker> GetSpeakerChoices();
 
 	// ---- Writing (stage 2): what a field is set to, as script text
 

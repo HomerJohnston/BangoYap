@@ -626,6 +626,17 @@ namespace BangoYapEntryRowPrivate
 		return Entry > 0 && Context.EntrySlots.IsValidIndex(Entry) && Context.EntrySlots[Entry - 1] == Context.EntrySlots[Entry];
 	}
 
+	/** An entry's ID as shown: its line's text key (keyed by its text), else ID:number; empty: a keyed entry with no key. */
+	static FString GetEntryIdText(const FBangoNodeDecoratorContext& Context, int32 Entry)
+	{
+		const bool bKeyed = Context.EntryFlags.IsValidIndex(Entry) && (Context.EntryFlags[Entry] & Bango::GraphEntryKeyed) != 0;
+		if (bKeyed)
+		{
+			return Context.EntryKeys.IsValidIndex(Entry) ? Context.EntryKeys[Entry] : FString();
+		}
+		return FString::Printf(TEXT("ID:%06d"), Context.EntryIds.IsValidIndex(Entry) ? Context.EntryIds[Entry] : 0);
+	}
+
 	/** Whether a slot box's text is a whole number. */
 	static bool IsWholeNumber(const FString& Text)
 	{
@@ -795,7 +806,7 @@ TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Co
 		.Entry(Entry)
 		.Slot(Context.EntrySlots.IsValidIndex(Entry) ? Context.EntrySlots[Entry] : Entry + 1)
 		.bContinuesSlot(ContinuesSlot(Context, Entry))
-		.Id(Context.EntryIds.IsValidIndex(Entry) ? Context.EntryIds[Entry] : 0)
+		.IdText(GetEntryIdText(Context, Entry))
 		.Goto(Context.EntryGotos.IsValidIndex(Entry) ? Context.EntryGotos[Entry] : FString())
 		.Flags(Context.EntryFlags.IsValidIndex(Entry) ? Context.EntryFlags[Entry] : 0)
 		.ConditionWidget(Condition)
@@ -818,7 +829,7 @@ TFunction<TSharedRef<SWidget>()> SBangoYapEntryRow::MakeDragVisual(const FBangoN
 	const FString ConditionText = Context.EntryConditions.IsValidIndex(Entry) ? Context.EntryConditions[Entry] : FString();
 	const bool bDisabled = Context.EntryDisabled.IsValidIndex(Entry) && Context.EntryDisabled[Entry];
 	const int32 Slot = Context.EntrySlots.IsValidIndex(Entry) ? Context.EntrySlots[Entry] : Entry + 1;
-	const int32 Id = Context.EntryIds.IsValidIndex(Entry) ? Context.EntryIds[Entry] : 0;
+	const FString IdText = BangoYapEntryRowPrivate::GetEntryIdText(Context, Entry);
 	const FString Goto = Context.EntryGotos.IsValidIndex(Entry) ? Context.EntryGotos[Entry] : FString();
 	const uint8 Flags = Context.EntryFlags.IsValidIndex(Entry) ? Context.EntryFlags[Entry] : 0;
 	const bool bContinues = BangoYapEntryRowPrivate::ContinuesSlot(Context, Entry);
@@ -829,7 +840,7 @@ TFunction<TSharedRef<SWidget>()> SBangoYapEntryRow::MakeDragVisual(const FBangoN
 		Line->SetFieldValue = nullptr;
 	}
 
-	return [BlockData, ConditionText, bDisabled, Slot, Id, Goto, Flags, bContinues, Line, Entry]() -> TSharedRef<SWidget>
+	return [BlockData, ConditionText, bDisabled, Slot, IdText, Goto, Flags, bContinues, Line, Entry]() -> TSharedRef<SWidget>
 	{
 		TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
 		Box->AddSlot()
@@ -840,7 +851,7 @@ TFunction<TSharedRef<SWidget>()> SBangoYapEntryRow::MakeDragVisual(const FBangoN
 			.Entry(Entry)
 			.Slot(Slot)
 			.bContinuesSlot(bContinues)
-			.Id(Id)
+			.IdText(IdText)
 			.Goto(Goto)
 			.Flags(Flags)
 			.ConditionWidget(SNew(STextBlock)
@@ -949,13 +960,13 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 	// where things can go and moves them): dragged from its badge, background or grab handle, it's dropped above or
 	// below another entry, into another node of the same command, onto the bare graph (a new node, with it as its one
 	// entry), or onto the trash at its left (removed). Right-clicked, the node's menu is for it.
-	const int32 Id = Context.EntryIds.IsValidIndex(Entry) ? Context.EntryIds[Entry] : Entry + 1;
+	const FString IdText = BangoYapEntryRowPrivate::GetEntryIdText(Context, Entry);
 	return SNew(SBangoEntryDragRow)
 		.Kind(EBangoEntryDragKind::Entry)
 		.GraphNode(Context.GraphNode)
 		.Entry(Entry)
 		.Style(FBangoYapEditorStyle::GetDragStyle())
-		.DragLabel(FText::Format(LOCTEXT("Drag_Entry", "Move entry {0}"), FText::AsNumber(Id)))
+		.DragLabel(FText::Format(LOCTEXT("Drag_Entry", "Move entry {0}"), IdText.IsEmpty() ? FText::AsNumber(Entry + 1) : FText::FromString(IdText)))
 		.MakeDragVisual(MakeDragVisual(Context, Entry))
 		.Header(Header)
 		.bShowsInsert(false)
@@ -1074,11 +1085,13 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 		.Padding(0, 0, 8, 0)
 		[
 			SNew(SEditableText)
-			.Text(FText::FromString(FString::Printf(TEXT("ID:%06d"), InArgs._Id)))
+			.Text(InArgs._IdText.IsEmpty() ? LOCTEXT("EntryRow_NoKey", "(no key)") : FText::FromString(InArgs._IdText))
 			.IsReadOnly(true)
 			.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
-			.ColorAndOpacity(BangoYapColor::Gray)
-			.ToolTipText(LOCTEXT("EntryRow_IdTip", "Its ID, unique across the project: its line's first argument (its line ID when its text has no key), and what once and show once are kept by."))
+			.ColorAndOpacity(InArgs._IdText.IsEmpty() ? BangoYapColor::Red : BangoYapColor::Gray)
+			.ToolTipText(InArgs._IdText.IsEmpty()
+				? LOCTEXT("EntryRow_NoKeyTip", "An entry's ID is its line's text key, so its text needs one: open the text editor and give it an ID (New ID), or write TEXT(\"KEY\", ...).")
+				: LOCTEXT("EntryRow_IdTip", "Its ID: its line's text key (its line ID), unique across the project, and what once and show once are kept by."))
 		]
 		+ SHorizontalBox::Slot()
 		.AutoWidth()

@@ -249,7 +249,7 @@ FSlateColor SBangoYapPortrait::GetLabelColor() const
 		case ECharacterRefKind::Other:
 			return BangoYapColor::Red;
 		case ECharacterRefKind::Entity:
-			return FindLevelSpeaker(Character.Value) ? BangoYapColor::White : BangoYapColor::LightYellow;
+			return GetCharacter() || FindLevelSpeaker(Character.Value) ? BangoYapColor::White : BangoYapColor::LightYellow;
 		case ECharacterRefKind::Variable:
 			return BangoYapColor::LightYellow;
 		default:
@@ -269,10 +269,10 @@ FText SBangoYapPortrait::GetPortraitToolTip() const
 		case ECharacterRefKind::None: return LOCTEXT("Portrait_ToolTip_None", "No speaker.");
 		case ECharacterRefKind::Entity:
 			return FindLevelSpeaker(Character.Value)
-				? FText::Format(LOCTEXT("Portrait_ToolTip_NPC", "@{0}: its Yap Character Component has no project character (a custom ID): who it is shows while playing."), FText::FromString(Character.Value))
-				: FText::Format(LOCTEXT("Portrait_ToolTip_Entity", "@{0}: not in the level open in the editor (or no Yap Character Component): who it is shows while playing."), FText::FromString(Character.Value));
+				? FText::Format(LOCTEXT("Portrait_ToolTip_NPC", "@{0}: its Yap Character has no project character (an NPC): who it is shows while playing."), FText::FromString(Character.Value))
+				: FText::Format(LOCTEXT("Portrait_ToolTip_Entity", "@{0}: no Yap character has this ID, and no actor in the level open in the editor has this name: who it is shows while playing."), FText::FromString(Character.Value));
 		case ECharacterRefKind::Variable: return FText::Format(LOCTEXT("Portrait_ToolTip_Variable", "The variable '{0}': who it is is only known while playing."), FText::FromString(Character.Value));
-		default: return FText::Format(LOCTEXT("Portrait_ToolTip_Other", "{0}: a speaker is an actor with a Yap Character Component (@name)."), FText::FromString(Character.Value));
+		default: return FText::Format(LOCTEXT("Portrait_ToolTip_Other", "{0}: a speaker is a Yap character (@name): an actor with a Yap Character component, or a project character."), FText::FromString(Character.Value));
 	}
 }
 
@@ -423,7 +423,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeSpeaker()
 		.ContentPadding(0)
 		.MenuPlacement(MenuPlacement_BelowAnchor)
 		.OnGetMenuContent(this, &SBangoYapLineRow::MakeSpeakerMenu)
-		.ToolTipText(LOCTEXT("Speaker_ToolTip", "Who says it (an actor with a Yap Character Component): click to pick one from the level"))
+		.ToolTipText(LOCTEXT("Speaker_ToolTip", "Who says it (a Yap character, @HoJo, or an actor with a Yap Character component): click to pick one"))
 		.ButtonContent()
 		[
 			Portrait

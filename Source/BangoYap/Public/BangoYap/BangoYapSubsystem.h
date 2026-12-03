@@ -19,7 +19,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FBangoYapOnSpeechFocusChanged, FN
  * opened again if it's gone (after a save is loaded).
  *
  * **Speech focus** is who a character is talking to: their lines are directed at them (taken when a line starts).
- * Characters are named by their Bango entity names (as scripts write them, without the @: hojo for @hojo). It's kept in Bango's global variables, under a key scripts can't name, so Save Bango State
+ * Characters are named by their Bango entity names (HoJo for @HoJo): an actor's (its Bango ID name, else its Yap character ID), or a
+ * character's ID for one with no actor. It's kept in Bango's global variables, under a key scripts can't name, so Save Bango State
  * saves it and Load Bango State brings it back, with nothing more for the game to do. It's cleared when a world starts
  * (before the level's start script) and when it ends. Loading doesn't fire OnSpeechFocusChanged.
  */
