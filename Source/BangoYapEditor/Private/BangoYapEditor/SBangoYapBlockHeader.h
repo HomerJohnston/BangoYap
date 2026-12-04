@@ -124,6 +124,8 @@ public:
 		SLATE_ARGUMENT(FString, Goto)
 		SLATE_ARGUMENT(uint8, Flags)
 		SLATE_ARGUMENT(TSharedPtr<SWidget>, ConditionWidget)
+		/** Its line's progression toggles (SBangoYapLineRow::MakeProgressionFor), beside the condition; null: none. */
+		SLATE_ARGUMENT(TSharedPtr<SWidget>, ProgressionWidget)
 		/** The condition as written (empty: always), for the Say if / Skip if button. */
 		SLATE_ARGUMENT(FString, ConditionText)
 		/** Each one undoable change (a refused one says why); unbound: not editable here. */
@@ -168,6 +170,16 @@ public:
 
 	/** The badge and condition alone. */
 	static TSharedRef<SWidget> Make(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
+
+	/** Makes an entry's line's ID badge around its ID text (SBangoYapLineRow's MakeIDTag). */
+	using FMakeLineBadge = TFunction<TSharedRef<SWidget>(const TSharedRef<SWidget>& IDText)>;
+
+	/**
+	 * For its line's ID badge: the ID, the entry's flags (once, show once, fallback: `...`, `once | fallback`) and its
+	 * jump (`->` and the label's box), the whole badge a button opening the flags' dropdown. Each change is the
+	 * context's SetEntryFlag or SetEntryGoto.
+	 */
+	static FMakeLineBadge MakeLineBadgeMaker(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
 
 	/** What's shown under the pointer while entry Entry is dragged: its header (the condition as text) and its line. */
 	static TFunction<TSharedRef<SWidget>()> MakeDragVisual(const struct FBangoNodeDecoratorContext& Context, int32 Entry);

@@ -36,6 +36,8 @@ struct FBangoYapLineData
 
 	bool bPrompt = false;
 	bool bDisabled = false;
+	/** Whether the row draws the progression toggles over its text (an entry's line: no, its entry's header has them). */
+	bool bShowsProgression = true;
 
 	/** The node's layout and the target's text as written, for writing fields back. */
 	FBangoNodeLayout Layout;
@@ -127,9 +129,20 @@ class SBangoYapLineRow : public SCompoundWidget
 public:
 	SLATE_BEGIN_ARGS(SBangoYapLineRow) {}
 		SLATE_ARGUMENT(FBangoYapLineData, Data)
+		/**
+		 * Makes the line ID badge around the ID text (null widget for no key): an entry's line's, with its flags and
+		 * jump. Unbound: the plain badge.
+		 */
+		SLATE_ARGUMENT(TFunction<TSharedRef<SWidget>(const TSharedRef<SWidget>&)>, MakeIDTag)
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs);
+
+	/**
+	 * A line's progression toggles (interruptible, advance), on their own: for an entry's header, which shows its
+	 * line's (FBangoYapLineData::bShowsProgression false on the line's row). Editable where the line is.
+	 */
+	static TSharedRef<SWidget> MakeProgressionFor(const FBangoYapLineData& LineData);
 
 	/** Yap's sizes: 64 px portraits with a 2 px border, rows at least 72 px tall (the graph's snapping grid). */
 	static constexpr int32 PortraitSize = 64;
@@ -139,6 +152,8 @@ public:
 	/** The mood icon over the portrait's bottom-left corner, and how far it hangs past that corner (left and down). */
 	static constexpr int32 MoodIconSize = 16;
 	static constexpr int32 MoodIconOverhang = 2;
+	/** The time bar's opacity when every time setting is the default (no time mode, no padding): barely there. */
+	static constexpr float TimeBarDefaultOpacity = 0.2f;
 
 private:
 	/** The speaker's portrait (a button picking the speaker), with the mood icon over its bottom-left corner. */
@@ -150,7 +165,9 @@ private:
 	TSharedRef<SWidget> MakeTextColumn();
 	TSharedRef<SWidget> MakeDialogueText();
 	TSharedRef<SWidget> MakeTitleText();
+	/** The play button (shown only when the line has audio), then the line ID badge (MakeIDTag's, or the plain one). */
 	TSharedRef<SWidget> MakeLineIDTag();
+	TFunction<TSharedRef<SWidget>(const TSharedRef<SWidget>&)> MakeIDTag;
 	TSharedRef<SWidget> MakeTimeBar();
 
 	/** The line's timing. */

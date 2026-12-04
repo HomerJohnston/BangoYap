@@ -507,9 +507,14 @@ SBangoYapEntryRow::EConditionSense SBangoYapEntryRow::GetConditionSense(const FS
 		bNot = true;
 		Text = Text.Mid(1).TrimStart();
 	}
+	// Skip if only for !( ... ), the ! in front of the whole condition in ( ); anything else is Say if.
+	if (!bNot)
+	{
+		return EConditionSense::SayIf;
+	}
 	if (Text.Len() < 2 || Text[0] != TEXT('(') || Text[Text.Len() - 1] != TEXT(')'))
 	{
-		return EConditionSense::None;
+		return EConditionSense::SayIf;
 	}
 	// The first ( must close at the last ): `(a) and (b)` starts and ends with them, but isn't wrapped whole. What's in
 	// a string doesn't count.
@@ -543,66 +548,58 @@ SBangoYapEntryRow::EConditionSense SBangoYapEntryRow::GetConditionSense(const FS
 			--Depth;
 			if (Depth == 0 && i != Text.Len() - 1)
 			{
-				return EConditionSense::None;
+				return EConditionSense::SayIf;
 			}
 		}
 	}
 	if (Depth != 0)
 	{
-		return EConditionSense::None;
+		return EConditionSense::SayIf;
 	}
 	return bNot ? EConditionSense::SkipIf : EConditionSense::SayIf;
 }
 
 FString SBangoYapEntryRow::ToggleConditionSense(const FString& Condition)
 {
-	const EConditionSense Sense = GetConditionSense(Condition);
+	// Skip if: the !( ) taken off. Say if: the condition wrapped in !( ) (no condition: nothing to wrap).
+	if (GetConditionSense(Condition) == EConditionSense::SkipIf)
+	{
+		return GetConditionInner(Condition);
+	}
 	const FString Text = Condition.TrimStartAndEnd();
-	if (Sense == EConditionSense::SkipIf)
-	{
-		return Text.Mid(1).TrimStart();
-	}
-	if (Sense == EConditionSense::SayIf)
-	{
-		return TEXT("!") + Text;
-	}
-	return Condition;
+	return Text.IsEmpty() ? Condition : FString::Printf(TEXT("!(%s)"), *Text);
 }
 
 FString SBangoYapEntryRow::GetConditionInner(const FString& Condition)
 {
-	const EConditionSense Sense = GetConditionSense(Condition);
-	if (Sense == EConditionSense::None)
+	if (GetConditionSense(Condition) != EConditionSense::SkipIf)
 	{
 		return Condition;
 	}
-	FString Text = Condition.TrimStartAndEnd();
-	if (Sense == EConditionSense::SkipIf)
-	{
-		Text = Text.Mid(1).TrimStart();
-	}
-	// Without the ( and ) that wrap it whole.
+	// Without the ! and the ( and ) that wrap it whole.
+	const FString Text = Condition.TrimStartAndEnd().Mid(1).TrimStart();
 	return Text.Mid(1, Text.Len() - 2).TrimStartAndEnd();
 }
 
 TSharedRef<SWidget> SBangoYapEntryRow::MakeSenseButton(const FString& Condition, const TFunction<void(const FString&)>& SetCondition, bool bPrompt)
 {
-	const EConditionSense Sense = GetConditionSense(Condition);
-	if (Sense == EConditionSense::None)
-	{
-		return SNullWidget::NullWidget;
-	}
-	const bool bSkip = Sense == EConditionSense::SkipIf;
-	const bool bCanToggle = (bool)SetCondition && !(GEditor && GEditor->PlayWorld);
-	return SNew(SButton)
+	// Always shown: Skip if (Hide if) for a condition wrapped whole in !( ), else Say if (Show if).
+	const bool bSkip = GetConditionSense(Condition) == EConditionSense::SkipIf;
+	const bool bHasCondition = !Condition.TrimStartAndEnd().IsEmpty();
+	const bool bCanToggle = (bool)SetCondition && !(GEditor && GEditor->PlayWorld) && bHasCondition;
+	
+	return SNew(SBox)
+	.MinDesiredWidth(42)
+	[
+		SNew(SButton)
 		.ButtonStyle(&FBangoYapEditorStyle::Get().GetWidgetStyle<FButtonStyle>(FBangoYapEditorStyle::ButtonStyle_RowControls))
-		.ContentPadding(FMargin(4, 1))
+		.ContentPadding(FMargin(3, 1))
 		.IsEnabled(bCanToggle)
 		.ToolTipText(bPrompt
-			? (bSkip ? LOCTEXT("Sense_HideTip", "The option is hidden while the condition holds (it starts with !). Click to make it Show if.")
-				: LOCTEXT("Sense_ShowTip", "The option is shown while the condition holds. Click to make it Hide if (a ! in front)."))
-			: (bSkip ? LOCTEXT("Sense_SkipTip", "Skipped if the condition holds (it starts with !). Click to make it Say if.")
-				: LOCTEXT("Sense_SayTip", "Said if the condition holds. Click to make it Skip if (a ! in front).")))
+			? (bSkip ? LOCTEXT("Sense_HideTip", "The option is hidden while the condition holds (it's wrapped in !( )). Click to make it Show if (takes the !( ) off).")
+				: LOCTEXT("Sense_ShowTip", "The option is shown while the condition holds. Click to make it Hide if (wraps it in !( ))."))
+			: (bSkip ? LOCTEXT("Sense_SkipTip", "Skipped if the condition holds (it's wrapped in !( )). Click to make it Say if (takes the !( ) off).")
+				: LOCTEXT("Sense_SayTip", "Said if the condition holds. Click to make it Skip if (wraps it in !( )).")))
 		.OnClicked_Lambda([Condition, SetCondition]()
 		{
 			if (SetCondition)
@@ -611,13 +608,19 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeSenseButton(const FString& Condition,
 			}
 			return FReply::Handled();
 		})
+		.HAlign(HAlign_Center)
 		[
 			SNew(STextBlock)
-			.Text(bPrompt ? (bSkip ? LOCTEXT("Sense_Hide", "Hide if:") : LOCTEXT("Sense_Show", "Show if:"))
-				: (bSkip ? LOCTEXT("Sense_Skip", "Skip if:") : LOCTEXT("Sense_Say", "Say if:")))
+			// No condition: just Say: (Show:), as there's no if.
+			.Text(bPrompt
+				? (bSkip ? LOCTEXT("Sense_Hide", "Hide if:") : (bHasCondition ? LOCTEXT("Sense_Show", "Show if:") : LOCTEXT("Sense_ShowAlways", "Show:")))
+				: (bSkip ? LOCTEXT("Sense_Skip", "Skip if:") : (bHasCondition ? LOCTEXT("Sense_Say", "Say if:") : LOCTEXT("Sense_SayAlways", "Say:"))))
 			.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
-			.ColorAndOpacity(bSkip ? BangoYapColor::Red : BangoYapColor::LightGray)
-		];
+			// Skip if / Hide if in the flags' colour (as `once` on the line's badge).
+			.ColorAndOpacity(bSkip ? BangoYapColor::LightOrange : BangoYapColor::LightGray)
+		]
+	];
+	
 }
 
 namespace BangoYapEntryRowPrivate
@@ -626,6 +629,12 @@ namespace BangoYapEntryRowPrivate
 	static bool ContinuesSlot(const FBangoNodeDecoratorContext& Context, int32 Entry)
 	{
 		return Entry > 0 && Context.EntrySlots.IsValidIndex(Entry) && Context.EntrySlots[Entry - 1] == Context.EntrySlots[Entry];
+	}
+
+	/** Whether an entry may be a fallback: the last entry, in a slot of its own (BangoScripts refuses it anywhere else). */
+	static bool CanBeFallback(const FBangoNodeDecoratorContext& Context, int32 Entry)
+	{
+		return Entry == Context.EntrySlots.Num() - 1 && !ContinuesSlot(Context, Entry);
 	}
 
 	/** An entry's ID as shown: its line's text key (keyed by its text), else ID:number; empty: a keyed entry with no key. */
@@ -713,7 +722,7 @@ namespace BangoYapEntryRowPrivate
 		};
 	}
 
-	/** The flags as the button shows them: `...` for none, else their names joined by `|` (`once|fallback`). */
+	/** The flags as the button shows them: their names joined by ` | ` (`once | fallback`); empty for none. */
 	FText DescribeEntryFlags(const TArray<FEntryFlagInfo>& Infos, uint8 Flags)
 	{
 		TArray<FString> Names;
@@ -724,16 +733,24 @@ namespace BangoYapEntryRowPrivate
 				Names.Add(Info.Label.ToString());
 			}
 		}
-		return Names.IsEmpty() ? LOCTEXT("EntryRow_NoFlags", "...") : FText::FromString(FString::Join(Names, TEXT("|")));
+		return FText::FromString(FString::Join(Names, TEXT(" | ")));
 	}
 
 	/**
-	 * The entry's flags (once, show once, fallback) as one button: `...` for none, else the ones set (`once|fallback`).
+	 * The entry's flags (once, show once, fallback) as one button: the ones set (`once | fallback`), nothing for none.
 	 * Clicked, a dropdown with a toggle per flag; the toggles change what the dropdown shows (once and show once turn
 	 * each other off, as in the script), and the changes are made when it closes (clicking anywhere else), as one
 	 * undoable change. Made then rather than at each click, since a change draws the node again, which would close it.
 	 */
-	TSharedRef<SWidget> MakeFlagsCombo(uint8 Flags, bool bPrompt, const TFunction<void(uint8, bool)>& SetFlag)
+	/** Makes what the flags button shows from its label (`once | fallback`, empty for none): a whole badge, say. */
+	using FWrapFlagsLabel = TFunction<TSharedRef<SWidget>(const TSharedRef<SWidget>& FlagsLabel)>;
+
+	/**
+	 * bFallbackAllowed: whether the entry may be a fallback (CanBeFallback). If not, the dropdown leaves fallback out,
+	 * unless the entry has it already: then it's red there, and the button's label too, until it's taken off.
+	 */
+	TSharedRef<SWidget> MakeFlagsCombo(uint8 Flags, bool bPrompt, bool bFallbackAllowed, const TFunction<void(uint8, bool)>& SetFlag,
+		const FWrapFlagsLabel& WrapLabel = nullptr)
 	{
 		const bool bCanSet = (bool)SetFlag && !(GEditor && GEditor->PlayWorld);
 		const TArray<FEntryFlagInfo> Infos = GetEntryFlagInfos(bPrompt);
@@ -750,12 +767,20 @@ namespace BangoYapEntryRowPrivate
 			ToolTip = FText::Format(LOCTEXT("EntryRow_FlagsTipLine", "{0}\n{1}"), ToolTip, Info.ToolTip);
 		}
 
-		auto MakeMenu = [Infos, Pending]() -> TSharedRef<SWidget>
+		// Flags that don't belong on this entry: fallback away from the last slot of its own, show once on a Speech's line
+		// (a line isn't shown before it's said). Left out of the dropdown, unless the entry has one: then red, to take off.
+		const uint8 MisplacedFlags = static_cast<uint8>((bFallbackAllowed ? 0 : Bango::GraphEntryFallback) | (bPrompt ? 0 : Bango::GraphEntryShowOnce));
+		auto MakeMenu = [Infos, Pending, Current, MisplacedFlags]() -> TSharedRef<SWidget>
 		{
 			TSharedRef<SVerticalBox> Menu = SNew(SVerticalBox);
 			for (const FEntryFlagInfo& Info : Infos)
 			{
 				const uint8 Flag = Info.Flag;
+				const bool bMisplaced = (MisplacedFlags & Flag) != 0;
+				if (bMisplaced && (Current & Flag) == 0)
+				{
+					continue;
+				}
 				auto IsOn = [Pending, Flag]() { return (*Pending & Flag) != 0; };
 				Menu->AddSlot()
 				.AutoHeight()
@@ -763,7 +788,10 @@ namespace BangoYapEntryRowPrivate
 					SNew(SButton)
 					.ButtonStyle(FAppStyle::Get(), "SimpleButton")
 					.ContentPadding(FMargin(6, 2))
-					.ToolTipText(Info.ToolTip)
+					.ToolTipText(!bMisplaced ? Info.ToolTip
+						: Flag == Bango::GraphEntryFallback
+							? LOCTEXT("EntryRow_FallbackMisplacedTip", "Fallback: only the last entry, in a slot of its own, can be a fallback. Click to take it off.")
+							: LOCTEXT("EntryRow_ShowOnceMisplacedTip", "Show once: for a Prompts' options (used up when shown); a Speech's line uses once. Click to take it off."))
 					.OnClicked_Lambda([Pending, Flag]()
 					{
 						uint8 Next = static_cast<uint8>(*Pending ^ Flag);
@@ -807,7 +835,10 @@ namespace BangoYapEntryRowPrivate
 							SNew(STextBlock)
 							.Text(Info.Label)
 							.Font_Lambda([IsOn]() { return FCoreStyle::GetDefaultFontStyle(IsOn() ? "Bold" : "Regular", 8); })
-							.ColorAndOpacity_Lambda([IsOn]() { return FSlateColor(IsOn() ? BangoYapColor::LightOrange : BangoYapColor::LightGray); })
+							.ColorAndOpacity_Lambda([IsOn, bMisplaced]()
+							{
+								return FSlateColor(bMisplaced ? BangoYapColor::Red : (IsOn() ? BangoYapColor::LightOrange : BangoYapColor::LightGray));
+							})
 						]
 					]
 				];
@@ -821,10 +852,33 @@ namespace BangoYapEntryRowPrivate
 				];
 		};
 
+		const TSharedRef<SWidget> Label = SNew(STextBlock)
+			.Text_Lambda([Infos, Pending]() { return DescribeEntryFlags(Infos, *Pending); })
+			.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
+			// Nothing shown with no flags (the badge is still the button).
+			.Visibility_Lambda([Pending]() { return *Pending != 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+			.ColorAndOpacity_Lambda([Pending, MisplacedFlags]()
+			{
+				if ((*Pending & MisplacedFlags) != 0)
+				{
+					return FSlateColor(BangoYapColor::Red);
+				}
+				return FSlateColor(*Pending != 0 ? BangoYapColor::LightOrange : BangoYapColor::Gray);
+			})
+			.ToolTipText(ToolTip);
+
+		// Wrapped (a whole badge) and not editable: the badge as it is, not a button.
+		if (WrapLabel && !bCanSet)
+		{
+			return WrapLabel(Label);
+		}
+
 		return SNew(SComboButton)
 			.HasDownArrow(false)
-			.ButtonStyle(&FBangoYapEditorStyle::Get().GetWidgetStyle<FButtonStyle>(FBangoYapEditorStyle::ButtonStyle_RowControls))
-			.ContentPadding(FMargin(4, 0))
+			.ButtonStyle(WrapLabel
+				? &FAppStyle::Get().GetWidgetStyle<FButtonStyle>("NoBorder")
+				: &FBangoYapEditorStyle::Get().GetWidgetStyle<FButtonStyle>(FBangoYapEditorStyle::ButtonStyle_RowControls))
+			.ContentPadding(WrapLabel ? FMargin(0) : FMargin(4, 0))
 			.IsEnabled(bCanSet)
 			.ToolTipText(ToolTip)
 			.MenuPlacement(MenuPlacement_BelowRightAnchor)
@@ -868,12 +922,162 @@ namespace BangoYapEntryRowPrivate
 			})
 			.ButtonContent()
 			[
-				SNew(STextBlock)
-				.Text_Lambda([Infos, Pending]() { return DescribeEntryFlags(Infos, *Pending); })
-				.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
-				.ColorAndOpacity_Lambda([Pending]() { return FSlateColor(*Pending != 0 ? BangoYapColor::LightOrange : BangoYapColor::Gray); })
+				WrapLabel ? WrapLabel(Label) : Label
 			];
 	}
+}
+
+namespace BangoYapEntryRowPrivate
+{
+	/** The entry's jump: `->` and the label's box (where the script goes after the line; empty: on). */
+	TSharedRef<SWidget> MakeGotoBox(const FString& Goto, bool bPrompt, const TFunction<void(const FString&)>& SetGoto)
+	{
+		const bool bCanEdit = (bool)SetGoto && !(GEditor && GEditor->PlayWorld);
+		return SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			.VAlign(VAlign_Center)
+			.Padding(0, 0, 3, 0)
+			[
+				SNew(STextBlock)
+				.Text(LOCTEXT("EntryRow_Arrow", "->"))
+				.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
+				.ColorAndOpacity(Goto.IsEmpty() ? BangoYapColor::Gray : BangoYapColor::LightGray)
+			]
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			.VAlign(VAlign_Center)
+			[
+				SNew(SBox)
+				.MinDesiredWidth(36)
+				[
+					SNew(SEditableText)
+					.Text(FText::FromString(Goto))
+					.HintText(LOCTEXT("EntryRow_GotoHint", "label"))
+					.IsReadOnly(!bCanEdit)
+					.SelectAllTextWhenFocused(true)
+					.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
+					.ColorAndOpacity(BangoYapColor::LightGray)
+					.ToolTipText(bPrompt
+						? LOCTEXT("EntryRow_GotoTipPrompt", "Where the script goes when this option is picked and said: the prompt closes, then it goes to this label. Empty: on after the prompt.")
+						: LOCTEXT("EntryRow_GotoTip", "Where the script goes after this line: the speech closes, then it goes to this label. Empty: the speech goes on."))
+					.OnTextCommitted_Lambda([SetGoto, Goto](const FText& Text, ETextCommit::Type CommitType)
+					{
+						const FString Typed = Text.ToString().TrimStartAndEnd();
+						if (CommitType != ETextCommit::OnCleared && SetGoto && !Typed.Equals(Goto, ESearchCase::CaseSensitive))
+						{
+							SetGoto(Typed);
+						}
+					})
+				]
+			];
+	}
+
+	/** A tag-shaped badge (as the line ID's), around Content. */
+	TSharedRef<SWidget> MakeTagBadge(const TSharedRef<SWidget>& Content)
+	{
+		return SNew(SBox)
+			.MinDesiredHeight(20)
+			[
+				SNew(SBorder)
+				.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Icon_IDTag))
+				.BorderBackgroundColor(BangoYapColor::DarkGray)
+				.Padding(5, 2, 5, 2)
+				[
+					Content
+				]
+			];
+	}
+
+	/**
+	 * An entry's line's badges: the ID badge (the ID and the flags, `once | fallback`; the whole badge is the flags
+	 * button, opening their dropdown), then, in a badge of its own to its right, the jump (`->` and the label's box).
+	 * A Speech's line shows its jump only when it has one (they're rare there; one is written in the text editor); a
+	 * Prompts' option always does.
+	 */
+	TSharedRef<SWidget> MakeLineBadge(uint8 Flags, const FString& Goto, bool bPrompt, bool bFallbackAllowed, const TFunction<void(uint8, bool)>& SetFlag,
+		const TFunction<void(const FString&)>& SetGoto, const TSharedRef<SWidget>& IDText)
+	{
+		const TSharedRef<SWidget> IDBadge = MakeFlagsCombo(Flags, bPrompt, bFallbackAllowed, SetFlag, [IDText](const TSharedRef<SWidget>& FlagsLabel) -> TSharedRef<SWidget>
+		{
+			TSharedRef<SHorizontalBox> Content = SNew(SHorizontalBox);
+			const bool bHasID = IDText != SNullWidget::NullWidget;
+			if (bHasID)
+			{
+				Content->AddSlot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				[
+					IDText
+				];
+			}
+			// Collapsed with no flags, taking its gap with it.
+			Content->AddSlot()
+			.AutoWidth()
+			.VAlign(VAlign_Center)
+			.Padding(bHasID ? 6.0f : 0.0f, 0, 0, 0)
+			[
+				FlagsLabel
+			];
+			return MakeTagBadge(Content);
+		});
+
+		if (!bPrompt && Goto.IsEmpty())
+		{
+			return IDBadge;
+		}
+		return SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			.VAlign(VAlign_Center)
+			[
+				IDBadge
+			]
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			.VAlign(VAlign_Center)
+			.Padding(3, 0, 0, 0)
+			[
+				MakeTagBadge(MakeGotoBox(Goto, bPrompt, SetGoto))
+			];
+	}
+}
+
+SBangoYapEntryRow::FMakeLineBadge SBangoYapEntryRow::MakeLineBadgeMaker(const FBangoNodeDecoratorContext& Context, int32 Entry)
+{
+	auto Report = [](bool bDone, const FString& Error)
+	{
+		if (!bDone && !Error.IsEmpty())
+		{
+			BangoYapEditor::FFieldWriter::ReportError(Error);
+		}
+	};
+	TFunction<void(uint8, bool)> SetFlag;
+	if (Context.SetEntryFlag)
+	{
+		SetFlag = [SetEntryFlag = Context.SetEntryFlag, Entry, Report](uint8 Flag, bool bOn)
+		{
+			FString Error;
+			Report(SetEntryFlag(Entry, Flag, bOn, Error), Error);
+		};
+	}
+	TFunction<void(const FString&)> SetGoto;
+	if (Context.SetEntryGoto)
+	{
+		SetGoto = [SetEntryGoto = Context.SetEntryGoto, Entry, Report](const FString& Label)
+		{
+			FString Error;
+			Report(SetEntryGoto(Entry, Label, Error), Error);
+		};
+	}
+	const uint8 Flags = Context.EntryFlags.IsValidIndex(Entry) ? Context.EntryFlags[Entry] : 0;
+	const FString Goto = Context.EntryGotos.IsValidIndex(Entry) ? Context.EntryGotos[Entry] : FString();
+	const bool bPrompt = Context.CommandName == TEXT("Prompts");
+	const bool bFallbackAllowed = BangoYapEntryRowPrivate::CanBeFallback(Context, Entry);
+	return [Flags, Goto, bPrompt, bFallbackAllowed, SetFlag, SetGoto](const TSharedRef<SWidget>& IDText)
+	{
+		return BangoYapEntryRowPrivate::MakeLineBadge(Flags, Goto, bPrompt, bFallbackAllowed, SetFlag, SetGoto, IDText);
+	};
 }
 
 TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Context, int32 Entry)
@@ -884,24 +1088,28 @@ TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Co
 	const FString ConditionText = Context.EntryConditions.IsValidIndex(Entry) ? Context.EntryConditions[Entry] : FString();
 
 	TSharedPtr<SWidget> Condition;
-	const EConditionSense Sense = GetConditionSense(ConditionText);
-	if (Sense != EConditionSense::None && Context.MakeEntryConditionWidgetWithView)
+	if (Context.MakeEntryConditionWidgetWithView)
 	{
-		// The Say if / Skip if button stands for the ( ) (or !( )) around the condition, so the box shows and edits only
-		// what's inside it, and puts the same wrapping back on what's typed (typed empty: no condition, so it's always
-		// eligible and the button goes).
+		// No hint: the button before the box already says what an empty condition means (Say:, Show:).
 		FBangoConditionView View;
-		View.Shown = GetConditionInner(ConditionText);
-		const bool bSkip = Sense == EConditionSense::SkipIf;
-		View.Write = [bSkip](const FString& Typed) -> FString
+		View.HintText = FText::GetEmpty();
+		if (GetConditionSense(ConditionText) == EConditionSense::SkipIf)
 		{
-			const FString Inner = Typed.TrimStartAndEnd();
-			if (Inner.IsEmpty())
+			// Skip if stands for the !( ) around the condition, so the box shows and edits only what's inside it, and
+			// puts the !( ) back on what's typed (typed empty: no condition, so it's always eligible, and the button
+			// says Say:).
+			View.Shown = GetConditionInner(ConditionText);
+			View.Write = [](const FString& Typed) -> FString
 			{
-				return FString();
-			}
-			return FString::Printf(TEXT("%s(%s)"), bSkip ? TEXT("!") : TEXT(""), *Inner);
-		};
+				const FString Inner = Typed.TrimStartAndEnd();
+				return Inner.IsEmpty() ? FString() : FString::Printf(TEXT("!(%s)"), *Inner);
+			};
+		}
+		else
+		{
+			// The whole condition, written as typed (Write unbound).
+			View.Shown = ConditionText;
+		}
 		Condition = Context.MakeEntryConditionWidgetWithView(Entry, View);
 	}
 	else if (Context.MakeEntryConditionWidget)
@@ -912,7 +1120,7 @@ TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Co
 	{
 		// Not editable here: the condition as written.
 		Condition = SNew(STextBlock)
-			.Text(ConditionText.IsEmpty() ? LOCTEXT("EntryRow_Always", "Always") : FText::FromString(ConditionText))
+			.Text(FText::FromString(ConditionText))
 			.ColorAndOpacity(ConditionText.IsEmpty() ? BangoYapColor::Gray : BangoYapColor::LightGray);
 	}
 
@@ -962,6 +1170,13 @@ TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Co
 		};
 	}
 
+	// Its line's progression toggles, on the header (the line's row leaves them out).
+	TSharedPtr<SWidget> Progression;
+	if (Context.EntryStatements.IsValidIndex(Entry) && Context.EntryStatements[Entry].Num() > 0 && Context.EntryStatements[Entry][0].IsValid())
+	{
+		Progression = SBangoYapLineRow::MakeProgressionFor(FBangoYapLineData::FromContext(*Context.EntryStatements[Entry][0], Context.CommandName == TEXT("Prompts")));
+	}
+
 	return SNew(SBangoYapEntryRow)
 		.Data(FBangoYapBlockData::FromContext(Context))
 		.Entry(Entry)
@@ -971,6 +1186,7 @@ TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Co
 		.Goto(Context.EntryGotos.IsValidIndex(Entry) ? Context.EntryGotos[Entry] : FString())
 		.Flags(Context.EntryFlags.IsValidIndex(Entry) ? Context.EntryFlags[Entry] : 0)
 		.ConditionWidget(Condition)
+		.ProgressionWidget(Progression)
 		.ConditionText(ConditionText)
 		.SetCondition(SetCondition)
 		.SetSlot(SetSlot)
@@ -994,14 +1210,16 @@ TFunction<TSharedRef<SWidget>()> SBangoYapEntryRow::MakeDragVisual(const FBangoN
 	const FString Goto = Context.EntryGotos.IsValidIndex(Entry) ? Context.EntryGotos[Entry] : FString();
 	const uint8 Flags = Context.EntryFlags.IsValidIndex(Entry) ? Context.EntryFlags[Entry] : 0;
 	const bool bContinues = BangoYapEntryRowPrivate::ContinuesSlot(Context, Entry);
+	const bool bFallbackAllowed = BangoYapEntryRowPrivate::CanBeFallback(Context, Entry);
 	TOptional<FBangoYapLineData> Line;
 	if (Context.EntryStatements.IsValidIndex(Entry) && Context.EntryStatements[Entry].Num() > 0 && Context.EntryStatements[Entry][0].IsValid())
 	{
 		Line = FBangoYapLineData::FromContext(*Context.EntryStatements[Entry][0], bPrompt);
 		Line->SetFieldValue = nullptr;
+		Line->bShowsProgression = false;
 	}
 
-	return [BlockData, ConditionText, bDisabled, Slot, IdText, Goto, Flags, bContinues, Line, Entry]() -> TSharedRef<SWidget>
+	return [BlockData, ConditionText, bDisabled, Slot, IdText, Goto, Flags, bContinues, bFallbackAllowed, Line, Entry]() -> TSharedRef<SWidget>
 	{
 		TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
 		Box->AddSlot()
@@ -1016,8 +1234,9 @@ TFunction<TSharedRef<SWidget>()> SBangoYapEntryRow::MakeDragVisual(const FBangoN
 			.Goto(Goto)
 			.Flags(Flags)
 			.ConditionWidget(SNew(STextBlock)
-				.Text(ConditionText.IsEmpty() ? LOCTEXT("EntryRow_Always", "Always") : FText::FromString(ConditionText))
+				.Text(FText::FromString(ConditionText))
 				.ColorAndOpacity(ConditionText.IsEmpty() ? BangoYapColor::Gray : BangoYapColor::LightGray))
+			.ProgressionWidget(Line.IsSet() ? TSharedPtr<SWidget>(SBangoYapLineRow::MakeProgressionFor(Line.GetValue())) : TSharedPtr<SWidget>())
 			.bDisabled(bDisabled)
 		];
 		if (Line.IsSet())
@@ -1026,7 +1245,12 @@ TFunction<TSharedRef<SWidget>()> SBangoYapEntryRow::MakeDragVisual(const FBangoN
 			.AutoHeight()
 			.Padding(SBangoYapEntryStatements::StatementIndent, 2, 0, 2)
 			[
-				SNew(SBangoYapLineRow).Data(Line.GetValue())
+				SNew(SBangoYapLineRow)
+				.Data(Line.GetValue())
+				.MakeIDTag([Flags, Goto, bFallbackAllowed, bPromptLine = BlockData.Kind == EBangoYapBlockKind::Prompt](const TSharedRef<SWidget>& IDText)
+				{
+					return BangoYapEntryRowPrivate::MakeLineBadge(Flags, Goto, bPromptLine, bFallbackAllowed, nullptr, nullptr, IDText);
+				})
 			];
 		}
 		return Box;
@@ -1194,7 +1418,7 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 			.BorderBackgroundColor(BadgeColor.CopyWithNewOpacity(bContinues ? 0.25f : 0.6f))
 			.HAlign(HAlign_Center)
 			.VAlign(VAlign_Center)
-			.Padding(FMargin(3, 0))
+			.Padding(FMargin(2, 0))
 			[
 				SNew(SEditableText)
 				.Text(FText::AsNumber(Slot))
@@ -1224,64 +1448,6 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 			]
 		];
 
-	// Under the condition: the ID (faint; it can be selected to copy) and the jump (-> label). The flags are beside the condition.
-	const TFunction<void(const FString&)> SetGoto = InArgs._SetGoto;
-	const FString Goto = InArgs._Goto;
-	const TFunction<void(uint8, bool)> SetFlag = InArgs._SetFlag;
-
-	const TSharedRef<SWidget> Details = SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot()
-		.AutoWidth()
-		.VAlign(VAlign_Center)
-		.Padding(0, 0, 8, 0)
-		[
-			SNew(SEditableText)
-			.Text(InArgs._IdText.IsEmpty() ? LOCTEXT("EntryRow_NoKey", "(no key)") : FText::FromString(InArgs._IdText))
-			.IsReadOnly(true)
-			.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
-			.ColorAndOpacity(InArgs._IdText.IsEmpty() ? BangoYapColor::Red : BangoYapColor::Gray)
-			.ToolTipText(InArgs._IdText.IsEmpty()
-				? LOCTEXT("EntryRow_NoKeyTip", "An entry's ID is its line's text key, so its text needs one: open the text editor and give it an ID (New ID), or write TEXT(\"KEY\", ...).")
-				: LOCTEXT("EntryRow_IdTip", "Its ID: its line's text key (its line ID), unique across the project, and what once and show once are kept by."))
-		]
-		+ SHorizontalBox::Slot()
-		.AutoWidth()
-		.VAlign(VAlign_Center)
-		.Padding(0, 0, 3, 0)
-		[
-			SNew(STextBlock)
-			.Text(LOCTEXT("EntryRow_Arrow", "->"))
-			.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
-			.ColorAndOpacity(Goto.IsEmpty() ? BangoYapColor::Gray : BangoYapColor::LightGray)
-		]
-		+ SHorizontalBox::Slot()
-		.FillWidth(1.0f)
-		.VAlign(VAlign_Center)
-		[
-			SNew(SBox)
-			.MinDesiredWidth(60)
-			[
-				SNew(SEditableText)
-				.Text(FText::FromString(Goto))
-				.HintText(bPrompt ? LOCTEXT("EntryRow_GotoHintPrompt", "label (where the pick goes)") : LOCTEXT("EntryRow_GotoHint", "label"))
-				.IsReadOnly(!SetGoto || !bCanEdit)
-				.SelectAllTextWhenFocused(true)
-				.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
-				.ColorAndOpacity(BangoYapColor::LightGray)
-				.ToolTipText(bPrompt
-					? LOCTEXT("EntryRow_GotoTipPrompt", "Where the script goes when this option is picked and said: the prompt closes, then it goes to this label. Empty: on after the prompt.")
-					: LOCTEXT("EntryRow_GotoTip", "Where the script goes after this line: the speech closes, then it goes to this label. Empty: the speech goes on."))
-				.OnTextCommitted_Lambda([SetGoto, Goto](const FText& Text, ETextCommit::Type CommitType)
-				{
-					const FString Typed = Text.ToString().TrimStartAndEnd();
-					if (CommitType != ETextCommit::OnCleared && SetGoto && !Typed.Equals(Goto, ESearchCase::CaseSensitive))
-					{
-						SetGoto(Typed);
-					}
-				})
-			]
-		];
-
 	const bool bDim = InArgs._bDisabled || (InArgs._bHasDebug && !InArgs._bDebugPassed);
 
 	ChildSlot
@@ -1296,49 +1462,38 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 				SNew(SBorder)
 				.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
 				.BorderBackgroundColor(BangoYapColor::DarkGray_SemiGlass)
-				.Padding(FMargin(4, 2))
+				.Padding(FMargin(2, 2))
 				[
-					SNew(SVerticalBox)
-					+ SVerticalBox::Slot()
-					.AutoHeight()
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					.Padding(0, 0, 6, 0)
 					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						.Padding(0, 0, 6, 0)
-						[
-							Badge
-						]
-						// Say if / Skip if: shown when the condition is wrapped whole in ( ) (with a leading !: Skip if);
-						// clicking it puts on or takes off the !.
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						.Padding(0, 0, GetConditionSense(InArgs._ConditionText) == EConditionSense::None ? 0.0f : 6.0f, 0)
-						[
-							MakeSenseButton(InArgs._ConditionText, InArgs._SetCondition, bPrompt)
-						]
-						+ SHorizontalBox::Slot()
-						.FillWidth(1.0f)
-						.VAlign(VAlign_Center)
-						[
-							InArgs._ConditionWidget.IsValid() ? InArgs._ConditionWidget.ToSharedRef() : SNullWidget::NullWidget
-						]
-						// The flags (once, show once, fallback), as one dropdown button.
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						.Padding(6, 0, 0, 0)
-						[
-							MakeFlagsCombo(Flags, bPrompt, SetFlag)
-						]
+						Badge
 					]
-					+ SVerticalBox::Slot()
-					.AutoHeight()
-					.Padding(26, 2, 0, 0)
+					// Say if / Skip if (Show if / Hide if), always: Skip if when the condition is wrapped whole in !( );
+					// clicking it puts the !( ) on or takes it off.
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					.Padding(0, 0, 6, 0)
 					[
-						Details
+						MakeSenseButton(InArgs._ConditionText, InArgs._SetCondition, bPrompt)
+					]
+					+ SHorizontalBox::Slot()
+					.FillWidth(1.0f)
+					.VAlign(VAlign_Center)
+					[
+						InArgs._ConditionWidget.IsValid() ? InArgs._ConditionWidget.ToSharedRef() : SNullWidget::NullWidget
+					]
+					// Its line's progression toggles (interruptible, advance).
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					.Padding(InArgs._ProgressionWidget.IsValid() ? 6.0f : 0.0f, 0, 0, 0)
+					[
+						InArgs._ProgressionWidget.IsValid() ? InArgs._ProgressionWidget.ToSharedRef() : SNullWidget::NullWidget
 					]
 				]
 			]

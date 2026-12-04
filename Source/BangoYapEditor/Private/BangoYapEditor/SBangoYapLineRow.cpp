@@ -281,6 +281,7 @@ FText SBangoYapPortrait::GetPortraitToolTip() const
 void SBangoYapLineRow::Construct(const FArguments& InArgs)
 {
 	Data = InArgs._Data;
+	MakeIDTag = InArgs._MakeIDTag;
 	Writer = FFieldWriter(Data.Layout, Data.SetFieldValue);
 
 	Timing = ComputeLineTiming(Data.Text, Data.TimeMode, Data.Padding);
@@ -536,6 +537,21 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeProgression()
 		});
 }
 
+TSharedRef<SWidget> SBangoYapLineRow::MakeProgressionFor(const FBangoYapLineData& LineData)
+{
+	const TSharedRef<FFieldWriter> LineWriter = MakeShared<FFieldWriter>(LineData.Layout, LineData.SetFieldValue);
+	return SNew(SBangoYapProgressionSettings)
+		.Interruptible(LineData.Interruptible)
+		.Advance(LineData.Advance)
+		.bEditable(LineWriter->CanEdit())
+		.OnSet_Lambda([LineWriter](ELineSetting Setting, int32 Value)
+		{
+			// Kept here: setting a field draws the node again, which destroys this widget (and this lambda).
+			const TSharedRef<FFieldWriter> Writer = LineWriter;
+			Writer->SetFields({ { GetSettingLabel(Setting), MakeSettingScript(Setting, Value) } });
+		});
+}
+
 // ------------------------------------------------------------------------------------------------ Time bar
 
 const FBangoYapLineTiming& SBangoYapLineRow::GetShownTiming() const
@@ -614,9 +630,12 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTimeBar()
 	}
 
 	const bool bManual = Timing.TimeMode == 3;
+	// Every time setting the default: faded, to show nothing's been set here.
+	const bool bAllDefault = Data.TimeMode.IsDefault() && !Data.Padding.bSet;
 
 	return SNew(SBox)
 		.HeightOverride(9)
+		.RenderOpacity(bAllDefault ? TimeBarDefaultOpacity : 1.0f)
 		.Visibility_Lambda([this]() { return GetShownTiming().bTimed ? EVisibility::Visible : EVisibility::Collapsed; })
 		.ToolTipText(BarToolTip)
 		[
@@ -668,8 +687,9 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTextColumn()
 				.HAlign(HAlign_Right)
 				.Padding(-4)
 				[
-					// The progression toggles, over the text's top-right corner, a little outside it.
-					MakeProgression()
+					// The progression toggles, over the text's top-right corner, a little outside it (an entry's
+					// line: on its entry's header instead).
+					Data.bShowsProgression ? MakeProgression() : SNullWidget::NullWidget
 				]
 				+ SOverlay::Slot()
 				.VAlign(VAlign_Bottom)
@@ -856,64 +876,96 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTitleText()
 TSharedRef<SWidget> SBangoYapLineRow::MakeLineIDTag()
 {
 	// The line's ID is its text's key; a line without one (TEXT_INV, or text that isn't a literal) has no ID or audio.
-	if (!Data.Text.bLiteral || Data.Text.Key.IsEmpty())
+	const bool bHasKey = Data.Text.bLiteral && !Data.Text.Key.IsEmpty();
+
+	TSharedRef<SWidget> IDText = SNullWidget::NullWidget;
+	if (bHasKey)
 	{
-		return SNullWidget::NullWidget;
+		IDText = SNew(STextBlock)
+			.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
+			// As Yap: white with audio, dark without (Yap's is black; a little lighter here, to read).
+			.ColorAndOpacity_Lambda([this]()
+			{
+				return FSlateColor(GetShownAudio() ? BangoYapColor::White : BangoYapColor::Gray);
+			})
+			.Text(FText::FromString(Data.Text.Key))
+			.ToolTipText_Lambda([this]()
+			{
+				const FString& Key = Data.Text.Key;
+				const UObject* Audio = GetShownAudio();
+				return Audio
+					? FText::Format(LOCTEXT("LineID_Audio", "Line ID: {0}\nAudio: {1}"), FText::FromString(Key), FText::FromString(Audio->GetName()))
+					: FText::Format(LOCTEXT("LineID_NoAudio", "Line ID: {0}\nNo audio: the broker finds none for this ID."), FText::FromString(Key));
+			});
 	}
 
-	TSharedRef<SWidget> IDTag = SNew(SBox)
-		.MinDesiredWidth(28)
-		.MinDesiredHeight(20)
-		[
-			SNew(SOverlay)
-			+ SOverlay::Slot()
+	// An entry's line: its badge (with the entry's flags and jump; the badge is the flags button). Otherwise the plain
+	// badge, with the ID only.
+	TSharedRef<SWidget> Badge = SNullWidget::NullWidget;
+	if (MakeIDTag)
+	{
+		Badge = MakeIDTag(IDText);
+	}
+	else if (bHasKey)
+	{
+		Badge = SNew(SBox)
+			.MinDesiredWidth(28)
+			.MinDesiredHeight(20)
 			[
 				SNew(SBorder)
 				.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Icon_IDTag))
 				.BorderBackgroundColor(BangoYapColor::DarkGray)
 				.Padding(5, 3, 5, 3)
 				[
-					SNew(STextBlock)
-					.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
-					// As Yap: white with audio, dark without (Yap's is black; a little lighter here, to read).
-					.ColorAndOpacity_Lambda([this]()
-					{
-						return FSlateColor(GetShownAudio() ? BangoYapColor::White : BangoYapColor::Gray);
-					})
-					.Text_Lambda([this]()
-					{
-						return FText::FromString(Data.Text.Key);
-					})
+					IDText
 				]
-			]
-		];
+			];
+	}
+	if (Badge == SNullWidget::NullWidget)
+	{
+		return SNullWidget::NullWidget;
+	}
 
-	// As Yap's audio ID button: clicking plays the line's audio.
-	return SNew(SButton)
-		.ButtonStyle(FAppStyle::Get(), "NoBorder")
-		.ContentPadding(0)
-		.Cursor(EMouseCursor::Default)
-		.ToolTipText_Lambda([this]()
-		{
-			const FString& Key = Data.Text.Key;
-			const UObject* Audio = GetShownAudio();
-			return Audio
-				? FText::Format(LOCTEXT("LineID_Audio", "Line ID: {0}\nAudio: {1} (click to play it)"), FText::FromString(Key), FText::FromString(Audio->GetName()))
-				: FText::Format(LOCTEXT("LineID_NoAudio", "Line ID: {0}\nNo audio: the broker finds none for this ID."), FText::FromString(Key));
-		})
-		.OnClicked_Lambda([this]()
-		{
-			if (USoundBase* Sound = Cast<USoundBase>(GetShownAudio()))
-			{
-				if (GEditor)
-				{
-					GEditor->PlayPreviewSound(Sound);
-				}
-			}
-			return FReply::Handled();
-		})
+	return SNew(SHorizontalBox)
+		// Plays the line's audio; only there when the broker finds some.
+		+ SHorizontalBox::Slot()
+		.AutoWidth()
+		.VAlign(VAlign_Center)
+		.Padding(0, 0, 2, 0)
 		[
-			IDTag
+			SNew(SButton)
+			.ButtonStyle(&FBangoYapEditorStyle::Get().GetWidgetStyle<FButtonStyle>(FBangoYapEditorStyle::ButtonStyle_RowControls))
+			.ContentPadding(FMargin(3, 2))
+			.Cursor(EMouseCursor::Default)
+			.Visibility_Lambda([this]() { return GetShownAudio() ? EVisibility::Visible : EVisibility::Collapsed; })
+			.ToolTipText_Lambda([this]()
+			{
+				const UObject* Audio = GetShownAudio();
+				return FText::Format(LOCTEXT("LineID_Play", "Play the line's audio ({0})"), FText::FromString(Audio ? Audio->GetName() : FString()));
+			})
+			.OnClicked_Lambda([this]()
+			{
+				if (USoundBase* Sound = Cast<USoundBase>(GetShownAudio()))
+				{
+					if (GEditor)
+					{
+						GEditor->PlayPreviewSound(Sound);
+					}
+				}
+				return FReply::Handled();
+			})
+			[
+				SNew(SImage)
+				.Image(FAppStyle::GetBrush("ClassIcon.SoundWave"))
+				.DesiredSizeOverride(FVector2D(12, 12))
+				.ColorAndOpacity(FSlateColor::UseForeground())
+			]
+		]
+		+ SHorizontalBox::Slot()
+		.AutoWidth()
+		.VAlign(VAlign_Center)
+		[
+			Badge
 		];
 }
 

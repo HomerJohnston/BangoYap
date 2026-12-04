@@ -6,6 +6,7 @@
 #include "BangoYapNodeFields.h"
 #include "Framework/Application/SlateApplication.h"
 #include "SBangoYapLineRow.h"
+#include "SBangoYapBlockHeader.h"
 #include "ScopedTransaction.h"
 #include "YapBase/YapCharacterAsset.h"
 #include "Styling/AppStyle.h"
@@ -64,7 +65,9 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeLine(const FBangoNodeDecorator
 	}
 
 	// The line (its child-safe toggle replaces its whole text with SetNodeText, BangoScripts request 11).
-	const FBangoYapLineData LineData = FBangoYapLineData::FromContext(Statement, bPrompt);
+	FBangoYapLineData LineData = FBangoYapLineData::FromContext(Statement, bPrompt);
+	// Its progression toggles are on the entry's header (SBangoYapEntryRow).
+	LineData.bShowsProgression = false;
 	const double FlashStart = FSlateApplication::Get().GetCurrentTime();
 
 	return SNew(SOverlay)
@@ -78,6 +81,8 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeLine(const FBangoNodeDecorator
 			[
 				SNew(SBangoYapLineRow)
 				.Data(LineData)
+				// The line's ID badge with the entry's flags and jump; the badge is the flags button.
+				.MakeIDTag(SBangoYapEntryRow::MakeLineBadgeMaker(Context, Entry))
 			]
 		]
 		// A red outline for an error.
