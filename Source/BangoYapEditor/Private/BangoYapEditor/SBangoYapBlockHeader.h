@@ -181,6 +181,16 @@ public:
 	 */
 	static FMakeLineBadge MakeLineBadgeMaker(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
 
+	/**
+	 * The entry's jump (`->` and the label's box) in a badge of its own, to put at the right end of its header row: it
+	 * hangs outside the node's right edge (GotoOutsideGap past it), growing rightwards with longer labels. A Speech's
+	 * entry with no jump: the null widget (one is written in the text editor); a Prompts' option always has one.
+	 */
+	static TSharedRef<SWidget> MakeGotoBadge(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
+
+	/** How far outside the node's right edge the jump's badge starts. */
+	static constexpr float GotoOutsideGap = 2.0f;
+
 	/** What's shown under the pointer while entry Entry is dragged: its header (the condition as text) and its line. */
 	static TFunction<TSharedRef<SWidget>()> MakeDragVisual(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
 };

@@ -593,7 +593,7 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeSenseButton(const FString& Condition,
 	[
 		SNew(SButton)
 		.ButtonStyle(&FBangoYapEditorStyle::Get().GetWidgetStyle<FButtonStyle>(FBangoYapEditorStyle::ButtonStyle_RowControls))
-		.ContentPadding(FMargin(3, 1))
+		.ContentPadding(FMargin(2, 1))
 		.IsEnabled(bCanToggle)
 		.ToolTipText(bPrompt
 			? (bSkip ? LOCTEXT("Sense_HideTip", "The option is hidden while the condition holds (it's wrapped in !( )). Click to make it Show if (takes the !( ) off).")
@@ -990,13 +990,11 @@ namespace BangoYapEntryRowPrivate
 	}
 
 	/**
-	 * An entry's line's badges: the ID badge (the ID and the flags, `once | fallback`; the whole badge is the flags
-	 * button, opening their dropdown), then, in a badge of its own to its right, the jump (`->` and the label's box).
-	 * A Speech's line shows its jump only when it has one (they're rare there; one is written in the text editor); a
-	 * Prompts' option always does.
+	 * An entry's line's ID badge: the ID and the flags (`once | fallback`); the whole badge is the flags button,
+	 * opening their dropdown. The jump has a badge of its own, outside the node (SBangoYapEntryRow::MakeGotoBadge).
 	 */
-	TSharedRef<SWidget> MakeLineBadge(uint8 Flags, const FString& Goto, bool bPrompt, bool bFallbackAllowed, const TFunction<void(uint8, bool)>& SetFlag,
-		const TFunction<void(const FString&)>& SetGoto, const TSharedRef<SWidget>& IDText)
+	TSharedRef<SWidget> MakeLineBadge(uint8 Flags, bool bPrompt, bool bFallbackAllowed, const TFunction<void(uint8, bool)>& SetFlag,
+		const TSharedRef<SWidget>& IDText)
 	{
 		const TSharedRef<SWidget> IDBadge = MakeFlagsCombo(Flags, bPrompt, bFallbackAllowed, SetFlag, [IDText](const TSharedRef<SWidget>& FlagsLabel) -> TSharedRef<SWidget>
 		{
@@ -1021,25 +1019,7 @@ namespace BangoYapEntryRowPrivate
 			];
 			return MakeTagBadge(Content);
 		});
-
-		if (!bPrompt && Goto.IsEmpty())
-		{
-			return IDBadge;
-		}
-		return SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.VAlign(VAlign_Center)
-			[
-				IDBadge
-			]
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.VAlign(VAlign_Center)
-			.Padding(3, 0, 0, 0)
-			[
-				MakeTagBadge(MakeGotoBox(Goto, bPrompt, SetGoto))
-			];
+		return IDBadge;
 	}
 }
 
@@ -1061,23 +1041,49 @@ SBangoYapEntryRow::FMakeLineBadge SBangoYapEntryRow::MakeLineBadgeMaker(const FB
 			Report(SetEntryFlag(Entry, Flag, bOn, Error), Error);
 		};
 	}
+	const uint8 Flags = Context.EntryFlags.IsValidIndex(Entry) ? Context.EntryFlags[Entry] : 0;
+	const bool bPrompt = Context.CommandName == TEXT("Prompts");
+	const bool bFallbackAllowed = BangoYapEntryRowPrivate::CanBeFallback(Context, Entry);
+	return [Flags, bPrompt, bFallbackAllowed, SetFlag](const TSharedRef<SWidget>& IDText)
+	{
+		return BangoYapEntryRowPrivate::MakeLineBadge(Flags, bPrompt, bFallbackAllowed, SetFlag, IDText);
+	};
+}
+
+TSharedRef<SWidget> SBangoYapEntryRow::MakeGotoBadge(const FBangoNodeDecoratorContext& Context, int32 Entry)
+{
+	const bool bPrompt = Context.CommandName == TEXT("Prompts");
+	const FString Goto = Context.EntryGotos.IsValidIndex(Entry) ? Context.EntryGotos[Entry] : FString();
+	// A Speech's line shows its jump only when it has one (they're rare there; one is written in the text editor); a
+	// Prompts' option always does.
+	if (!bPrompt && Goto.IsEmpty())
+	{
+		return SNullWidget::NullWidget;
+	}
 	TFunction<void(const FString&)> SetGoto;
 	if (Context.SetEntryGoto)
 	{
-		SetGoto = [SetEntryGoto = Context.SetEntryGoto, Entry, Report](const FString& Label)
+		SetGoto = [SetEntryGoto = Context.SetEntryGoto, Entry](const FString& Label)
 		{
 			FString Error;
-			Report(SetEntryGoto(Entry, Label, Error), Error);
+			if (!SetEntryGoto(Entry, Label, Error) && !Error.IsEmpty())
+			{
+				BangoYapEditor::FFieldWriter::ReportError(Error);
+			}
 		};
 	}
-	const uint8 Flags = Context.EntryFlags.IsValidIndex(Entry) ? Context.EntryFlags[Entry] : 0;
-	const FString Goto = Context.EntryGotos.IsValidIndex(Entry) ? Context.EntryGotos[Entry] : FString();
-	const bool bPrompt = Context.CommandName == TEXT("Prompts");
-	const bool bFallbackAllowed = BangoYapEntryRowPrivate::CanBeFallback(Context, Entry);
-	return [Flags, Goto, bPrompt, bFallbackAllowed, SetFlag, SetGoto](const TSharedRef<SWidget>& IDText)
-	{
-		return BangoYapEntryRowPrivate::MakeLineBadge(Flags, Goto, bPrompt, bFallbackAllowed, SetFlag, SetGoto, IDText);
-	};
+	const TSharedRef<SWidget> Badge = BangoYapEntryRowPrivate::MakeTagBadge(BangoYapEntryRowPrivate::MakeGotoBox(Goto, bPrompt, SetGoto));
+
+	// Placed at the right end of the line's row, which is the node's right edge, then moved its own width (and the
+	// gap) to the right: it hangs outside the node, its left GotoOutsideGap past the edge, growing rightwards.
+	return SNew(SBox)
+		.RenderTransform_Lambda([Badge]()
+		{
+			return TOptional<FSlateRenderTransform>(FSlateRenderTransform(FVector2f(Badge->GetDesiredSize().X + GotoOutsideGap, 0.0f)));
+		})
+		[
+			Badge
+		];
 }
 
 TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Context, int32 Entry)
@@ -1247,9 +1253,9 @@ TFunction<TSharedRef<SWidget>()> SBangoYapEntryRow::MakeDragVisual(const FBangoN
 			[
 				SNew(SBangoYapLineRow)
 				.Data(Line.GetValue())
-				.MakeIDTag([Flags, Goto, bFallbackAllowed, bPromptLine = BlockData.Kind == EBangoYapBlockKind::Prompt](const TSharedRef<SWidget>& IDText)
+				.MakeIDTag([Flags, bFallbackAllowed, bPromptLine = BlockData.Kind == EBangoYapBlockKind::Prompt](const TSharedRef<SWidget>& IDText)
 				{
-					return BangoYapEntryRowPrivate::MakeLineBadge(Flags, Goto, bPromptLine, bFallbackAllowed, nullptr, nullptr, IDText);
+					return BangoYapEntryRowPrivate::MakeLineBadge(Flags, bPromptLine, bFallbackAllowed, nullptr, IDText);
 				})
 			];
 		}
@@ -1309,7 +1315,19 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 		.FillWidth(1.0f)
 		.Padding(Bango::NodePins::EdgeInset + 9, 0, bInRow ? Bango::NodePins::EdgeInset : 4.0f, 0)
 		[
-			Make(Context, Entry)
+			SNew(SOverlay)
+			+ SOverlay::Slot()
+			[
+				Make(Context, Entry)
+			]
+			// The entry's jump, hanging outside the node's right edge (this slot's right end, for an entry drawn in its
+			// row), level with the condition row's middle.
+			+ SOverlay::Slot()
+			.HAlign(HAlign_Right)
+			.VAlign(VAlign_Center)
+			[
+				bInRow ? MakeGotoBadge(Context, Entry) : SNullWidget::NullWidget
+			]
 		]
 		+ SHorizontalBox::Slot()
 		.AutoWidth()

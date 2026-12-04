@@ -81,10 +81,11 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeLine(const FBangoNodeDecorator
 			[
 				SNew(SBangoYapLineRow)
 				.Data(LineData)
-				// The line's ID badge with the entry's flags and jump; the badge is the flags button.
+				// The line's ID badge with the entry's flags; the badge is the flags button.
 				.MakeIDTag(SBangoYapEntryRow::MakeLineBadgeMaker(Context, Entry))
 			]
 		]
+
 		// A red outline for an error.
 		+ SOverlay::Slot()
 		[
