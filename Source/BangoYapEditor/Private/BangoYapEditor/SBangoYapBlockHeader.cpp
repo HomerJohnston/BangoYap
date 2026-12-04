@@ -700,114 +700,211 @@ namespace BangoYapEntryRowPrivate
 			];
 	}
 
-	/** A flag the flags button sets: its bit, its name (as shown on the button), and what it does. */
-	struct FEntryFlagInfo
+	/**
+	 * A flag the flags button sets: <once> and <fallback> (every entry's: Bit, set with SetEntryFlag), or one the block
+	 * command declares (Bit 0: set by name with SetEntryCustomFlag; Prompts' <showOnce>).
+	 */
+	struct FEntryFlagItem
 	{
-		uint8 Flag;
+		FString Name;
+		uint8 Bit = 0;
+		/** As shown on the button and in the dropdown (lower case: `show once`). */
 		FText Label;
 		FText ToolTip;
+		/** The names of the flags it can't be with (both ways: worked out from the declared flags' Excludes). */
+		TArray<FString> Excludes;
+		/** Doesn't belong on this entry (a fallback away from the last slot of its own, or a flag the command doesn't declare): only listed while the entry has it, in red. */
+		bool bMisplaced = false;
 	};
 
-	TArray<FEntryFlagInfo> GetEntryFlagInfos(bool bPrompt)
+	/** An entry's flags, for the flags button: every flag it may have (once, the command's own, fallback), and which it has. */
+	struct FEntryFlags
 	{
-		return {
-			{ Bango::GraphEntryOnce, LOCTEXT("EntryRow_Once", "once"),
-				bPrompt ? LOCTEXT("EntryRow_OnceTipPrompt", "Once: used up when it's picked (from the prompt's next opening).")
-					: LOCTEXT("EntryRow_OnceTip", "Once: used up when it's said (from the speech's next opening).") },
-			{ Bango::GraphEntryShowOnce, LOCTEXT("EntryRow_ShowOnce", "show once"),
-				LOCTEXT("EntryRow_ShowOnceTip", "Show once: used up when it's shown as an option, or said (from the next opening).") },
-			{ Bango::GraphEntryFallback, LOCTEXT("EntryRow_Fallback", "fallback"),
-				bPrompt ? LOCTEXT("EntryRow_FallbackTipPrompt", "Fallback: shown only when no other option can be. Fallbacks go in the last slot.")
-					: LOCTEXT("EntryRow_FallbackTip", "Fallback: eligible only when no other line is. Fallbacks go in the last slot.") },
+		TArray<FEntryFlagItem> Items;
+		TArray<FString> Current;
+	};
+
+	FEntryFlags GetEntryFlags(const FBangoNodeDecoratorContext& Context, int32 Entry, bool bFallbackAllowed)
+	{
+		const bool bPrompt = Context.CommandName == TEXT("Prompts");
+		const uint8 Bits = Context.EntryFlags.IsValidIndex(Entry) ? Context.EntryFlags[Entry] : 0;
+		TArray<FString> Custom;
+		if (Context.EntryCustomFlags.IsValidIndex(Entry))
+		{
+			Context.EntryCustomFlags[Entry].ParseIntoArrayWS(Custom);
+		}
+
+		FEntryFlags Out;
+		FEntryFlagItem& Once = Out.Items.AddDefaulted_GetRef();
+		Once.Name = TEXT("once");
+		Once.Bit = Bango::GraphEntryOnce;
+		Once.Label = LOCTEXT("EntryRow_Once", "once");
+		Once.ToolTip = bPrompt ? LOCTEXT("EntryRow_OnceTipPrompt", "Once: used up when it's picked (from the prompt's next opening).")
+			: LOCTEXT("EntryRow_OnceTip", "Once: used up when it's said (from the speech's next opening).");
+
+		for (const FBangoEntryFlagInfo& Info : Context.EntryFlagInfos)
+		{
+			FEntryFlagItem& Item = Out.Items.AddDefaulted_GetRef();
+			Item.Name = Info.Name;
+			Item.Label = FText::FromString(Info.Label.ToString().ToLower());
+			Item.ToolTip = Info.ToolTip;
+			Item.Excludes = Info.Excludes;
+		}
+
+		FEntryFlagItem& Fallback = Out.Items.AddDefaulted_GetRef();
+		Fallback.Name = TEXT("fallback");
+		Fallback.Bit = Bango::GraphEntryFallback;
+		Fallback.Label = LOCTEXT("EntryRow_Fallback", "fallback");
+		Fallback.ToolTip = bFallbackAllowed
+			? (bPrompt ? LOCTEXT("EntryRow_FallbackTipPrompt", "Fallback: shown only when no other option can be. Fallbacks go in the last slot.")
+				: LOCTEXT("EntryRow_FallbackTip", "Fallback: eligible only when no other line is. Fallbacks go in the last slot."))
+			: LOCTEXT("EntryRow_FallbackMisplacedTip", "Fallback: only the last entry, in a slot of its own, can be a fallback. Click to take it off.");
+		Fallback.bMisplaced = !bFallbackAllowed;
+
+		// A flag the command doesn't declare (a compile error): listed while the entry has it, to take it off.
+		for (const FString& Name : Custom)
+		{
+			if (!Out.Items.ContainsByPredicate([&Name](const FEntryFlagItem& Item) { return Item.Name == Name; }))
+			{
+				FEntryFlagItem& Item = Out.Items.AddDefaulted_GetRef();
+				Item.Name = Name;
+				Item.Label = FText::FromString(Name);
+				Item.ToolTip = FText::Format(LOCTEXT("EntryRow_UnknownFlagTip", "<{0}> isn't a flag of these entries. Click to take it off."), FText::FromString(Name));
+				Item.bMisplaced = true;
+			}
+		}
+
+		// Exclusions work both ways: a declared flag that excludes once (or fallback) is excluded by it too.
+		for (FEntryFlagItem& Item : Out.Items)
+		{
+			for (const FEntryFlagItem& Other : Out.Items)
+			{
+				if (Other.Excludes.Contains(Item.Name))
+				{
+					Item.Excludes.AddUnique(Other.Name);
+				}
+			}
+		}
+
+		if ((Bits & Bango::GraphEntryOnce) != 0)
+		{
+			Out.Current.Add(TEXT("once"));
+		}
+		for (const FString& Name : Custom)
+		{
+			Out.Current.AddUnique(Name);
+		}
+		if ((Bits & Bango::GraphEntryFallback) != 0)
+		{
+			Out.Current.Add(TEXT("fallback"));
+		}
+		return Out;
+	}
+
+	/** Sets one flag of the entry (once and fallback by their bit, the command's own by name). */
+	using FSetEntryFlagItem = TFunction<void(const FEntryFlagItem& Item, bool bOn)>;
+
+	FSetEntryFlagItem MakeSetEntryFlagItem(const FBangoNodeDecoratorContext& Context, int32 Entry)
+	{
+		if (!Context.SetEntryFlag && !Context.SetEntryCustomFlag)
+		{
+			return nullptr;
+		}
+		return [SetEntryFlag = Context.SetEntryFlag, SetEntryCustomFlag = Context.SetEntryCustomFlag, Entry](const FEntryFlagItem& Item, bool bOn)
+		{
+			FString Error;
+			bool bDone = false;
+			if (Item.Bit != 0)
+			{
+				bDone = SetEntryFlag && SetEntryFlag(Entry, Item.Bit, bOn, Error);
+			}
+			else
+			{
+				bDone = SetEntryCustomFlag && SetEntryCustomFlag(Entry, Item.Name, bOn, Error);
+			}
+			if (!bDone && !Error.IsEmpty())
+			{
+				BangoYapEditor::FFieldWriter::ReportError(Error);
+			}
 		};
 	}
 
-	/** The flags as the button shows them: their names joined by ` | ` (`once | fallback`); empty for none. */
-	FText DescribeEntryFlags(const TArray<FEntryFlagInfo>& Infos, uint8 Flags)
+	/** The flags as the button shows them: their labels joined by ` | ` (`once | fallback`); empty for none. */
+	FText DescribeEntryFlags(const TArray<FEntryFlagItem>& Items, const TArray<FString>& On)
 	{
 		TArray<FString> Names;
-		for (const FEntryFlagInfo& Info : Infos)
+		for (const FEntryFlagItem& Item : Items)
 		{
-			if ((Flags & Info.Flag) != 0)
+			if (On.Contains(Item.Name))
 			{
-				Names.Add(Info.Label.ToString());
+				Names.Add(Item.Label.ToString());
 			}
 		}
 		return FText::FromString(FString::Join(Names, TEXT(" | ")));
 	}
 
-	/**
-	 * The entry's flags (once, show once, fallback) as one button: the ones set (`once | fallback`), nothing for none.
-	 * Clicked, a dropdown with a toggle per flag; the toggles change what the dropdown shows (once and show once turn
-	 * each other off, as in the script), and the changes are made when it closes (clicking anywhere else), as one
-	 * undoable change. Made then rather than at each click, since a change draws the node again, which would close it.
-	 */
 	/** Makes what the flags button shows from its label (`once | fallback`, empty for none): a whole badge, say. */
 	using FWrapFlagsLabel = TFunction<TSharedRef<SWidget>(const TSharedRef<SWidget>& FlagsLabel)>;
 
 	/**
-	 * bFallbackAllowed: whether the entry may be a fallback (CanBeFallback). If not, the dropdown leaves fallback out,
-	 * unless the entry has it already: then it's red there, and the button's label too, until it's taken off.
+	 * The entry's flags as one button: the ones set (`once | fallback`), nothing for none. Clicked, a dropdown with a
+	 * toggle per flag it may have; the toggles change what the dropdown shows (turning one on turns off those it
+	 * excludes, as in the script), and the changes are made when it closes (clicking anywhere else), as one undoable
+	 * change. Made then rather than at each click, since a change draws the node again, which would close it. A
+	 * misplaced flag is only listed while the entry has it: red there, and the button's label too, until it's taken off.
 	 */
-	TSharedRef<SWidget> MakeFlagsCombo(uint8 Flags, bool bPrompt, bool bFallbackAllowed, const TFunction<void(uint8, bool)>& SetFlag,
-		const FWrapFlagsLabel& WrapLabel = nullptr)
+	TSharedRef<SWidget> MakeFlagsCombo(const FEntryFlags& Flags, const FSetEntryFlagItem& SetItem, const FWrapFlagsLabel& WrapLabel = nullptr)
 	{
-		const bool bCanSet = (bool)SetFlag && !(GEditor && GEditor->PlayWorld);
-		const TArray<FEntryFlagInfo> Infos = GetEntryFlagInfos(bPrompt);
-		const uint8 FlagMask = static_cast<uint8>(Bango::GraphEntryOnce | Bango::GraphEntryShowOnce | Bango::GraphEntryFallback);
-		const uint8 Current = static_cast<uint8>(Flags & FlagMask);
+		const bool bCanSet = (bool)SetItem && !(GEditor && GEditor->PlayWorld);
+		const TArray<FEntryFlagItem> Items = Flags.Items;
+		const TArray<FString> Current = Flags.Current;
 		// What the dropdown has set: the entry's flags until it changes them.
-		const TSharedRef<uint8> Pending = MakeShared<uint8>(Current);
+		const TSharedRef<TArray<FString>> Pending = MakeShared<TArray<FString>>(Current);
 
-		FText ToolTip = bPrompt
-			? LOCTEXT("EntryRow_FlagsTipPrompt", "How often the option is offered. Click to change it.")
-			: LOCTEXT("EntryRow_FlagsTip", "How often the line is said. Click to change it.");
-		for (const FEntryFlagInfo& Info : Infos)
+		FText ToolTip = LOCTEXT("EntryRow_FlagsTip", "The entry's flags. Click to change them.");
+		for (const FEntryFlagItem& Item : Items)
 		{
-			ToolTip = FText::Format(LOCTEXT("EntryRow_FlagsTipLine", "{0}\n{1}"), ToolTip, Info.ToolTip);
+			if (!Item.bMisplaced)
+			{
+				ToolTip = FText::Format(LOCTEXT("EntryRow_FlagsTipLine", "{0}\n{1}"), ToolTip, Item.ToolTip);
+			}
 		}
 
-		// Flags that don't belong on this entry: fallback away from the last slot of its own, show once on a Speech's line
-		// (a line isn't shown before it's said). Left out of the dropdown, unless the entry has one: then red, to take off.
-		const uint8 MisplacedFlags = static_cast<uint8>((bFallbackAllowed ? 0 : Bango::GraphEntryFallback) | (bPrompt ? 0 : Bango::GraphEntryShowOnce));
-		auto MakeMenu = [Infos, Pending, Current, MisplacedFlags]() -> TSharedRef<SWidget>
+		auto MakeMenu = [Items, Pending, Current]() -> TSharedRef<SWidget>
 		{
 			TSharedRef<SVerticalBox> Menu = SNew(SVerticalBox);
-			for (const FEntryFlagInfo& Info : Infos)
+			for (const FEntryFlagItem& Item : Items)
 			{
-				const uint8 Flag = Info.Flag;
-				const bool bMisplaced = (MisplacedFlags & Flag) != 0;
-				if (bMisplaced && (Current & Flag) == 0)
+				if (Item.bMisplaced && !Current.Contains(Item.Name))
 				{
 					continue;
 				}
-				auto IsOn = [Pending, Flag]() { return (*Pending & Flag) != 0; };
+				const FString Name = Item.Name;
+				const TArray<FString> Excludes = Item.Excludes;
+				const bool bMisplaced = Item.bMisplaced;
+				auto IsOn = [Pending, Name]() { return Pending->Contains(Name); };
 				Menu->AddSlot()
 				.AutoHeight()
 				[
 					SNew(SButton)
 					.ButtonStyle(FAppStyle::Get(), "SimpleButton")
 					.ContentPadding(FMargin(6, 2))
-					.ToolTipText(!bMisplaced ? Info.ToolTip
-						: Flag == Bango::GraphEntryFallback
-							? LOCTEXT("EntryRow_FallbackMisplacedTip", "Fallback: only the last entry, in a slot of its own, can be a fallback. Click to take it off.")
-							: LOCTEXT("EntryRow_ShowOnceMisplacedTip", "Show once: for a Prompts' options (used up when shown); a Speech's line uses once. Click to take it off."))
-					.OnClicked_Lambda([Pending, Flag]()
+					.ToolTipText(Item.ToolTip)
+					.OnClicked_Lambda([Pending, Name, Excludes]()
 					{
-						uint8 Next = static_cast<uint8>(*Pending ^ Flag);
-						// Once and show once: turning one on turns the other off.
-						if ((Next & Flag) != 0)
+						if (Pending->Contains(Name))
 						{
-							if (Flag == Bango::GraphEntryOnce)
+							Pending->Remove(Name);
+						}
+						else
+						{
+							Pending->Add(Name);
+							// Turning one on turns off those it can't be with.
+							for (const FString& Excluded : Excludes)
 							{
-								Next = static_cast<uint8>(Next & ~Bango::GraphEntryShowOnce);
-							}
-							else if (Flag == Bango::GraphEntryShowOnce)
-							{
-								Next = static_cast<uint8>(Next & ~Bango::GraphEntryOnce);
+								Pending->Remove(Excluded);
 							}
 						}
-						*Pending = Next;
 						return FReply::Handled();
 					})
 					[
@@ -833,7 +930,7 @@ namespace BangoYapEntryRowPrivate
 						.VAlign(VAlign_Center)
 						[
 							SNew(STextBlock)
-							.Text(Info.Label)
+							.Text(Item.Label)
 							.Font_Lambda([IsOn]() { return FCoreStyle::GetDefaultFontStyle(IsOn() ? "Bold" : "Regular", 8); })
 							.ColorAndOpacity_Lambda([IsOn, bMisplaced]()
 							{
@@ -852,18 +949,30 @@ namespace BangoYapEntryRowPrivate
 				];
 		};
 
+		TArray<FString> MisplacedNames;
+		for (const FEntryFlagItem& Item : Items)
+		{
+			if (Item.bMisplaced)
+			{
+				MisplacedNames.Add(Item.Name);
+			}
+		}
+
 		const TSharedRef<SWidget> Label = SNew(STextBlock)
-			.Text_Lambda([Infos, Pending]() { return DescribeEntryFlags(Infos, *Pending); })
+			.Text_Lambda([Items, Pending]() { return DescribeEntryFlags(Items, *Pending); })
 			.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
 			// Nothing shown with no flags (the badge is still the button).
-			.Visibility_Lambda([Pending]() { return *Pending != 0 ? EVisibility::Visible : EVisibility::Collapsed; })
-			.ColorAndOpacity_Lambda([Pending, MisplacedFlags]()
+			.Visibility_Lambda([Pending]() { return Pending->Num() > 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+			.ColorAndOpacity_Lambda([Pending, MisplacedNames]()
 			{
-				if ((*Pending & MisplacedFlags) != 0)
+				for (const FString& Name : MisplacedNames)
 				{
-					return FSlateColor(BangoYapColor::Red);
+					if (Pending->Contains(Name))
+					{
+						return FSlateColor(BangoYapColor::Red);
+					}
 				}
-				return FSlateColor(*Pending != 0 ? BangoYapColor::LightOrange : BangoYapColor::Gray);
+				return FSlateColor(Pending->Num() > 0 ? BangoYapColor::LightOrange : BangoYapColor::Gray);
 			})
 			.ToolTipText(ToolTip);
 
@@ -883,37 +992,37 @@ namespace BangoYapEntryRowPrivate
 			.ToolTipText(ToolTip)
 			.MenuPlacement(MenuPlacement_BelowRightAnchor)
 			.OnGetMenuContent_Lambda(MakeMenu)
-			.OnMenuOpenChanged_Lambda([Pending, Current, SetFlag](bool bOpen)
+			.OnMenuOpenChanged_Lambda([Pending, Current, Items, SetItem](bool bOpen)
 			{
 				if (bOpen)
 				{
 					*Pending = Current;
 					return;
 				}
-				const uint8 Target = *Pending;
-				if (Target == Current || !SetFlag || !GEditor)
+				const TArray<FString> Target = *Pending;
+				const bool bSame = Target.Num() == Current.Num() && !Target.ContainsByPredicate([&Current](const FString& Name) { return !Current.Contains(Name); });
+				if (bSame || !SetItem || !GEditor)
 				{
 					*Pending = Current;
 					return;
 				}
 				// Next tick: the change draws the node again, which would destroy this button inside its own callback.
-				GEditor->GetTimerManager()->SetTimerForNextTick(FTimerDelegate::CreateLambda([Pending, Current, Target, SetFlag]()
+				GEditor->GetTimerManager()->SetTimerForNextTick(FTimerDelegate::CreateLambda([Pending, Current, Target, Items, SetItem]()
 				{
 					const FScopedTransaction Transaction(LOCTEXT("EntryRow_SetFlags", "Set Entry Flags"));
-					const uint8 AllFlags[] = { Bango::GraphEntryOnce, Bango::GraphEntryShowOnce, Bango::GraphEntryFallback };
-					// Off first, then on, so once and show once never refuse each other.
-					for (const uint8 Flag : AllFlags)
+					// Off first, then on, so flags that exclude each other never refuse each other.
+					for (const FEntryFlagItem& Item : Items)
 					{
-						if ((Current & Flag) != 0 && (Target & Flag) == 0)
+						if (Current.Contains(Item.Name) && !Target.Contains(Item.Name))
 						{
-							SetFlag(Flag, false);
+							SetItem(Item, false);
 						}
 					}
-					for (const uint8 Flag : AllFlags)
+					for (const FEntryFlagItem& Item : Items)
 					{
-						if ((Current & Flag) == 0 && (Target & Flag) != 0)
+						if (!Current.Contains(Item.Name) && Target.Contains(Item.Name))
 						{
-							SetFlag(Flag, true);
+							SetItem(Item, true);
 						}
 					}
 					// Shown as the entry is again (a refused change doesn't draw the node again).
@@ -993,10 +1102,9 @@ namespace BangoYapEntryRowPrivate
 	 * An entry's line's ID badge: the ID and the flags (`once | fallback`); the whole badge is the flags button,
 	 * opening their dropdown. The jump has a badge of its own, outside the node (SBangoYapEntryRow::MakeGotoBadge).
 	 */
-	TSharedRef<SWidget> MakeLineBadge(uint8 Flags, bool bPrompt, bool bFallbackAllowed, const TFunction<void(uint8, bool)>& SetFlag,
-		const TSharedRef<SWidget>& IDText)
+	TSharedRef<SWidget> MakeLineBadge(const FEntryFlags& Flags, const FSetEntryFlagItem& SetItem, const TSharedRef<SWidget>& IDText)
 	{
-		const TSharedRef<SWidget> IDBadge = MakeFlagsCombo(Flags, bPrompt, bFallbackAllowed, SetFlag, [IDText](const TSharedRef<SWidget>& FlagsLabel) -> TSharedRef<SWidget>
+		const TSharedRef<SWidget> IDBadge = MakeFlagsCombo(Flags, SetItem, [IDText](const TSharedRef<SWidget>& FlagsLabel) -> TSharedRef<SWidget>
 		{
 			TSharedRef<SHorizontalBox> Content = SNew(SHorizontalBox);
 			const bool bHasID = IDText != SNullWidget::NullWidget;
@@ -1025,28 +1133,11 @@ namespace BangoYapEntryRowPrivate
 
 SBangoYapEntryRow::FMakeLineBadge SBangoYapEntryRow::MakeLineBadgeMaker(const FBangoNodeDecoratorContext& Context, int32 Entry)
 {
-	auto Report = [](bool bDone, const FString& Error)
+	const BangoYapEntryRowPrivate::FEntryFlags Flags = BangoYapEntryRowPrivate::GetEntryFlags(Context, Entry, BangoYapEntryRowPrivate::CanBeFallback(Context, Entry));
+	const BangoYapEntryRowPrivate::FSetEntryFlagItem SetItem = BangoYapEntryRowPrivate::MakeSetEntryFlagItem(Context, Entry);
+	return [Flags, SetItem](const TSharedRef<SWidget>& IDText)
 	{
-		if (!bDone && !Error.IsEmpty())
-		{
-			BangoYapEditor::FFieldWriter::ReportError(Error);
-		}
-	};
-	TFunction<void(uint8, bool)> SetFlag;
-	if (Context.SetEntryFlag)
-	{
-		SetFlag = [SetEntryFlag = Context.SetEntryFlag, Entry, Report](uint8 Flag, bool bOn)
-		{
-			FString Error;
-			Report(SetEntryFlag(Entry, Flag, bOn, Error), Error);
-		};
-	}
-	const uint8 Flags = Context.EntryFlags.IsValidIndex(Entry) ? Context.EntryFlags[Entry] : 0;
-	const bool bPrompt = Context.CommandName == TEXT("Prompts");
-	const bool bFallbackAllowed = BangoYapEntryRowPrivate::CanBeFallback(Context, Entry);
-	return [Flags, bPrompt, bFallbackAllowed, SetFlag](const TSharedRef<SWidget>& IDText)
-	{
-		return BangoYapEntryRowPrivate::MakeLineBadge(Flags, bPrompt, bFallbackAllowed, SetFlag, IDText);
+		return BangoYapEntryRowPrivate::MakeLineBadge(Flags, SetItem, IDText);
 	};
 }
 
@@ -1216,7 +1307,7 @@ TFunction<TSharedRef<SWidget>()> SBangoYapEntryRow::MakeDragVisual(const FBangoN
 	const FString Goto = Context.EntryGotos.IsValidIndex(Entry) ? Context.EntryGotos[Entry] : FString();
 	const uint8 Flags = Context.EntryFlags.IsValidIndex(Entry) ? Context.EntryFlags[Entry] : 0;
 	const bool bContinues = BangoYapEntryRowPrivate::ContinuesSlot(Context, Entry);
-	const bool bFallbackAllowed = BangoYapEntryRowPrivate::CanBeFallback(Context, Entry);
+	const BangoYapEntryRowPrivate::FEntryFlags EntryFlags = BangoYapEntryRowPrivate::GetEntryFlags(Context, Entry, BangoYapEntryRowPrivate::CanBeFallback(Context, Entry));
 	TOptional<FBangoYapLineData> Line;
 	if (Context.EntryStatements.IsValidIndex(Entry) && Context.EntryStatements[Entry].Num() > 0 && Context.EntryStatements[Entry][0].IsValid())
 	{
@@ -1225,7 +1316,7 @@ TFunction<TSharedRef<SWidget>()> SBangoYapEntryRow::MakeDragVisual(const FBangoN
 		Line->bShowsProgression = false;
 	}
 
-	return [BlockData, ConditionText, bDisabled, Slot, IdText, Goto, Flags, bContinues, bFallbackAllowed, Line, Entry]() -> TSharedRef<SWidget>
+	return [BlockData, ConditionText, bDisabled, Slot, IdText, Goto, Flags, bContinues, EntryFlags, Line, Entry]() -> TSharedRef<SWidget>
 	{
 		TSharedRef<SVerticalBox> Box = SNew(SVerticalBox);
 		Box->AddSlot()
@@ -1253,9 +1344,9 @@ TFunction<TSharedRef<SWidget>()> SBangoYapEntryRow::MakeDragVisual(const FBangoN
 			[
 				SNew(SBangoYapLineRow)
 				.Data(Line.GetValue())
-				.MakeIDTag([Flags, bFallbackAllowed, bPromptLine = BlockData.Kind == EBangoYapBlockKind::Prompt](const TSharedRef<SWidget>& IDText)
+				.MakeIDTag([EntryFlags](const TSharedRef<SWidget>& IDText)
 				{
-					return BangoYapEntryRowPrivate::MakeLineBadge(Flags, bPromptLine, bFallbackAllowed, nullptr, IDText);
+					return BangoYapEntryRowPrivate::MakeLineBadge(EntryFlags, nullptr, IDText);
 				})
 			];
 		}

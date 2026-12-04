@@ -56,6 +56,8 @@ public:
 	static const FName Icon_PlaybackTimeHandle;
 	/** Yap's select-random icon, for the sequencing button. */
 	static const FName Icon_Random;
+	/** Prompts' <showOnce> entry flag (BangoYap.Flag.ShowOnce: the name Prompts' signature gives). */
+	static const FName Icon_FlagShowOnce;
 
 	/** Yap's ButtonStyle_FragmentControls: the dark buttons that hang outside a row (move up, delete, move down). */
 	static const FName ButtonStyle_RowControls;

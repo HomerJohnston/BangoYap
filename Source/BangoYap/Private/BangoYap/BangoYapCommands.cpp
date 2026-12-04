@@ -1108,6 +1108,18 @@ namespace BangoYapPrivate
 	// ============================================================================================
 	// Prompts(Config) { 01 @Guybrush Say(TEXT("AAA001", "Hi.")) -> hi if (...) <once>; ... }
 
+	/** Prompts' own entry flag, declared on its signature: used up when the option is shown. */
+	static const FString ShowOnceFlag(TEXT("showOnce"));
+
+	/** An option has been shown to the player: a <showOnce> one is used up (from the block's next opening). */
+	static void UseUpIfShowOnce(FBangoCommandCall& Call, int32 Entry)
+	{
+		if (Call.IsEntryFlagSet(Entry, ShowOnceFlag))
+		{
+			Call.UseUpEntry(Entry);
+		}
+	}
+
 	/** Whether an entry of a Prompts is one of its options now: its slot's candidate. */
 	static bool IsShownOption(const FBangoCommandCall& Call, int32 Entry)
 	{
@@ -1142,7 +1154,7 @@ namespace BangoYapPrivate
 				Yap->SetPromptEntryShown(Prompt, Entry, bShown);
 				if (bShown)
 				{
-					Call.EntryShown(Entry); // uses up a <showOnce> (from the block's next opening)
+					UseUpIfShowOnce(Call, Entry); // from the block's next opening
 				}
 			}
 		}
@@ -1202,7 +1214,7 @@ namespace BangoYapPrivate
 			{
 				if (IsShownOption(Call, Entry))
 				{
-					Call.EntryShown(Entry);
+					UseUpIfShowOnce(Call, Entry);
 				}
 			}
 			Yap->GetPromptChoice(Prompt, Chosen);
@@ -1240,6 +1252,9 @@ namespace BangoYapPrivate
 			.Entries()
 			.EntriesHold(TEXT("Say"))
 			.ReadsEntryArgs()
+			// Prompts' own entry flag (BangoScripts v0.171): used up when it's shown, which only Prompts knows.
+			.EntryFlag(ShowOnceFlag, INVTEXT("Show once"), INVTEXT("<showOnce>: used up when it's shown as an option (from the prompt's next opening), or picked."),
+				FName(TEXT("BangoYapEditorStyle")), FName(TEXT("BangoYap.Flag.ShowOnce")), { FString(TEXT("once")) })
 			.InCategory(Category)
 			.Describe(TEXT("Shows the player one option per slot (its candidate: its first eligible entry, a Say line), and waits for their pick: its speaker says it, then its -> jumps (without one, the script goes on after the block). Watched while the player chooses: a slot's options come, go and step in as conditions change. Must be in a conversation. With no option, does nothing. <once> uses an option up when it's picked, <showOnce> when it's shown, <fallback> offers it only when nothing else is (\"Well, goodbye.\")."));
 

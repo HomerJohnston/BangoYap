@@ -34,6 +34,7 @@ const FName FBangoYapEditorStyle::Bar_NegativePadding(TEXT("BangoYap.Bar_Negativ
 const FName FBangoYapEditorStyle::Bar_PositivePadding(TEXT("BangoYap.Bar_PositivePadding"));
 const FName FBangoYapEditorStyle::Icon_PlaybackTimeHandle(TEXT("BangoYap.Icon_PlaybackTimeHandle"));
 const FName FBangoYapEditorStyle::Icon_Random(TEXT("BangoYap.Icon_Random"));
+const FName FBangoYapEditorStyle::Icon_FlagShowOnce(TEXT("BangoYap.Flag.ShowOnce"));
 const FName FBangoYapEditorStyle::ButtonStyle_TimeSetting(TEXT("BangoYap.ButtonStyle_TimeSetting"));
 const FName FBangoYapEditorStyle::ButtonStyle_RowControls(TEXT("BangoYap.ButtonStyle_RowControls"));
 
@@ -88,6 +89,8 @@ void FBangoYapEditorStyle::Initialize()
 	Style->Set(Icon_PlaybackTimeHandle, new FSlateImageBrush(Style->RootToContentDir(TEXT("Icon_PlaybackTimeHandle"), TEXT(".png")), FVector2f(5.0f, 7.0f)));
 
 	Style->Set(Icon_Random, new FSlateVectorImageBrush(Style->RootToContentDir(TEXT("Icon_Random"), TEXT(".svg")), FVector2f(32.0f, 32.0f)));
+	// Prompts' <showOnce> entry flag's toggle in BangoScripts' entry rows (named on Prompts' signature, BangoYapCommands.cpp).
+	Style->Set(Icon_FlagShowOnce, new FSlateVectorImageBrush(Style->RootToContentDir(TEXT("Icon_FlagShowOnce"), TEXT(".svg")), FVector2f(13.0f, 8.0f)));
 
 	// As Yap's ButtonStyle_TimeSetting: tinted by ButtonColorAndOpacity, pressed down a pixel.
 	Style->Set(ButtonStyle_TimeSetting, FButtonStyle(FAppStyle::Get().GetWidgetStyle<FButtonStyle>("Button"))
