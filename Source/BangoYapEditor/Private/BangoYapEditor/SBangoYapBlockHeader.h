@@ -130,7 +130,10 @@ public:
 		SLATE_ARGUMENT(FString, ConditionText)
 		/** Each one undoable change (a refused one says why); unbound: not editable here. */
 		SLATE_ARGUMENT(TFunction<void(const FString&)>, SetCondition)
-		SLATE_ARGUMENT(TFunction<void(int32)>, SetSlot)
+		/** Sets the slot; false if it's refused. */
+		SLATE_ARGUMENT(TFunction<bool(int32)>, SetSlot)
+		/** Its node, so Enter in its slot badge can go on to the next entry's (unset: it doesn't). */
+		SLATE_ARGUMENT(TWeakObjectPtr<UEdGraphNode>, GraphNode)
 		SLATE_ARGUMENT(TFunction<void(const FString&)>, SetGoto)
 		SLATE_ARGUMENT(TFunction<void(uint8, bool)>, SetFlag)
 		SLATE_ARGUMENT(bool, bDisabled)

@@ -25,6 +25,9 @@
 #include "Widgets/Text/STextBlock.h"
 #include "ScopedTransaction.h"
 #include "TimerManager.h"
+#include "EdGraph/EdGraphNode.h"
+#include "Framework/Application/SlateApplication.h"
+#include "UObject/ObjectKey.h"
 #include "YapBase/YapSpeechConfig.h"
 
 #define LOCTEXT_NAMESPACE "BangoYapEditor"
@@ -1131,6 +1134,61 @@ namespace BangoYapEntryRowPrivate
 	}
 }
 
+namespace BangoYapEntryRowPrivate
+{
+	/** Each node's entries' slot badges, while they're on screen: for Enter to go on to the next one. */
+	TMap<FObjectKey, TMap<int32, TWeakPtr<SEditableText>>>& GetSlotBadges()
+	{
+		static TMap<FObjectKey, TMap<int32, TWeakPtr<SEditableText>>> Badges;
+		return Badges;
+	}
+
+	void RegisterSlotBadge(const TWeakObjectPtr<UEdGraphNode>& GraphNode, int32 Entry, const TSharedRef<SEditableText>& Badge)
+	{
+		if (GraphNode.IsValid())
+		{
+			GetSlotBadges().FindOrAdd(FObjectKey(GraphNode.Get())).Add(Entry, Badge);
+		}
+	}
+
+	/**
+	 * Next tick (a slot that was put in draws the node again, which makes its badges anew), gives keyboard focus to
+	 * entry Entry's slot badge, its number selected; nothing if the node has no such entry.
+	 */
+	void FocusSlotBadgeNextTick(const TWeakObjectPtr<UEdGraphNode>& GraphNode, int32 Entry)
+	{
+		if (!GEditor || !GraphNode.IsValid())
+		{
+			return;
+		}
+		const FObjectKey Key(GraphNode.Get());
+		GEditor->GetTimerManager()->SetTimerForNextTick(FTimerDelegate::CreateLambda([Key, Entry]()
+		{
+			TMap<int32, TWeakPtr<SEditableText>>* Badges = GetSlotBadges().Find(Key);
+			const TWeakPtr<SEditableText>* Found = Badges ? Badges->Find(Entry) : nullptr;
+			if (const TSharedPtr<SEditableText> Badge = Found ? Found->Pin() : nullptr)
+			{
+				FSlateApplication::Get().SetKeyboardFocus(Badge, EFocusCause::Navigation);
+			}
+			// Forget the badges that are gone.
+			for (auto NodeIt = GetSlotBadges().CreateIterator(); NodeIt; ++NodeIt)
+			{
+				for (auto It = NodeIt->Value.CreateIterator(); It; ++It)
+				{
+					if (!It->Value.IsValid())
+					{
+						It.RemoveCurrent();
+					}
+				}
+				if (NodeIt->Value.IsEmpty())
+				{
+					NodeIt.RemoveCurrent();
+				}
+			}
+		}));
+	}
+}
+
 SBangoYapEntryRow::FMakeLineBadge SBangoYapEntryRow::MakeLineBadgeMaker(const FBangoNodeDecoratorContext& Context, int32 Entry)
 {
 	const BangoYapEntryRowPrivate::FEntryFlags Flags = BangoYapEntryRowPrivate::GetEntryFlags(Context, Entry, BangoYapEntryRowPrivate::CanBeFallback(Context, Entry));
@@ -1241,13 +1299,15 @@ TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Co
 			Report(SetEntryCondition(Entry, NewCondition, Error), Error);
 		};
 	}
-	TFunction<void(int32)> SetSlot;
+	TFunction<bool(int32)> SetSlot;
 	if (Context.SetEntrySlot)
 	{
 		SetSlot = [SetEntrySlot = Context.SetEntrySlot, Entry, Report](int32 NewSlot)
 		{
 			FString Error;
-			Report(SetEntrySlot(Entry, NewSlot, Error), Error);
+			const bool bDone = SetEntrySlot(Entry, NewSlot, Error);
+			Report(bDone, Error);
+			return bDone;
 		};
 	}
 	TFunction<void(const FString&)> SetGoto;
@@ -1289,6 +1349,7 @@ TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Co
 		.ConditionText(ConditionText)
 		.SetCondition(SetCondition)
 		.SetSlot(SetSlot)
+		.GraphNode(Context.GraphNode)
 		.SetGoto(SetGoto)
 		.SetFlag(SetFlag)
 		.bDisabled(Context.EntryDisabled.IsValidIndex(Entry) && Context.EntryDisabled[Entry])
@@ -1517,8 +1578,11 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 			: LOCTEXT("EntryRow_NotPassed", "Its condition didn't hold when last checked."));
 	}
 
-	const TFunction<void(int32)> SetSlot = InArgs._SetSlot;
+	const TFunction<bool(int32)> SetSlot = InArgs._SetSlot;
 	const bool bCanEdit = !(GEditor && GEditor->PlayWorld);
+	const TWeakObjectPtr<UEdGraphNode> GraphNode = InArgs._GraphNode;
+	const int32 Entry = InArgs._Entry;
+	TSharedPtr<SEditableText> SlotBox;
 	const TSharedRef<SWidget> Badge = SNew(SBox)
 		.MinDesiredWidth(20)
 		.HeightOverride(20)
@@ -1531,14 +1595,14 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 			.VAlign(VAlign_Center)
 			.Padding(FMargin(2, 0))
 			[
-				SNew(SEditableText)
+				SAssignNew(SlotBox, SEditableText)
 				.Text(FText::AsNumber(Slot))
 				.IsReadOnly(!SetSlot || !bCanEdit)
 				.Justification(ETextJustify::Center)
 				.SelectAllTextWhenFocused(true)
 				.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
 				.ColorAndOpacity(bContinues ? BangoYapColor::LightGray : BangoYapColor::White)
-				.OnTextCommitted_Lambda([SetSlot, Slot](const FText& Text, ETextCommit::Type CommitType)
+				.OnTextCommitted_Lambda([SetSlot, Slot, GraphNode, Entry](const FText& Text, ETextCommit::Type CommitType)
 				{
 					const FString Typed = Text.ToString().TrimStartAndEnd();
 					if (CommitType == ETextCommit::OnCleared || !SetSlot || Typed.IsEmpty())
@@ -1551,13 +1615,20 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 						return;
 					}
 					const int32 NewSlot = FCString::Atoi(*Typed);
-					if (NewSlot != Slot)
+					const bool bDone = NewSlot == Slot || SetSlot(NewSlot);
+					// Enter goes on to the next entry's slot badge (as BangoScripts' own rows do, v0.182).
+					if (bDone && CommitType == ETextCommit::OnEnter)
 					{
-						SetSlot(NewSlot);
+						FocusSlotBadgeNextTick(GraphNode, Entry + 1);
 					}
 				})
 			]
 		];
+
+	if (SlotBox.IsValid())
+	{
+		BangoYapEntryRowPrivate::RegisterSlotBadge(GraphNode, Entry, SlotBox.ToSharedRef());
+	}
 
 	const bool bDim = InArgs._bDisabled || (InArgs._bHasDebug && !InArgs._bDebugPassed);
 
