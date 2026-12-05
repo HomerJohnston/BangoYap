@@ -1164,6 +1164,8 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeGotoBadge(const FBangoNodeDecoratorCo
 		};
 	}
 	const TSharedRef<SWidget> Badge = BangoYapEntryRowPrivate::MakeTagBadge(BangoYapEntryRowPrivate::MakeGotoBox(Goto, bPrompt, SetGoto));
+	// The entry's goto line (to its label) starts at the badge's right side, where it's drawn (request 22).
+	const TSharedRef<SWidget> Anchored = Context.MakeEntryGotoAnchor ? Context.MakeEntryGotoAnchor(Entry, Badge) : Badge;
 
 	// Placed at the right end of the line's row, which is the node's right edge, then moved its own width (and the
 	// gap) to the right: it hangs outside the node, its left GotoOutsideGap past the edge, growing rightwards.
@@ -1173,7 +1175,7 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeGotoBadge(const FBangoNodeDecoratorCo
 			return TOptional<FSlateRenderTransform>(FSlateRenderTransform(FVector2f(Badge->GetDesiredSize().X + GotoOutsideGap, 0.0f)));
 		})
 		[
-			Badge
+			Anchored
 		];
 }
 
