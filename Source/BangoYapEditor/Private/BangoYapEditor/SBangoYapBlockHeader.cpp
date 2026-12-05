@@ -1041,50 +1041,6 @@ namespace BangoYapEntryRowPrivate
 
 namespace BangoYapEntryRowPrivate
 {
-	/** The entry's jump: `->` and the label's box (where the script goes after the line; empty: on). */
-	TSharedRef<SWidget> MakeGotoBox(const FString& Goto, bool bPrompt, const TFunction<void(const FString&)>& SetGoto)
-	{
-		const bool bCanEdit = (bool)SetGoto && !(GEditor && GEditor->PlayWorld);
-		return SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.VAlign(VAlign_Center)
-			.Padding(0, 0, 3, 0)
-			[
-				SNew(STextBlock)
-				.Text(LOCTEXT("EntryRow_Arrow", "->"))
-				.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
-				.ColorAndOpacity(Goto.IsEmpty() ? BangoYapColor::Gray : BangoYapColor::LightGray)
-			]
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.VAlign(VAlign_Center)
-			[
-				SNew(SBox)
-				.MinDesiredWidth(36)
-				[
-					SNew(SEditableText)
-					.Text(FText::FromString(Goto))
-					.HintText(LOCTEXT("EntryRow_GotoHint", "label"))
-					.IsReadOnly(!bCanEdit)
-					.SelectAllTextWhenFocused(true)
-					.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
-					.ColorAndOpacity(BangoYapColor::LightGray)
-					.ToolTipText(bPrompt
-						? LOCTEXT("EntryRow_GotoTipPrompt", "Where the script goes when this option is picked and said: the prompt closes, then it goes to this label. Empty: on after the prompt.")
-						: LOCTEXT("EntryRow_GotoTip", "Where the script goes after this line: the speech closes, then it goes to this label. Empty: the speech goes on."))
-					.OnTextCommitted_Lambda([SetGoto, Goto](const FText& Text, ETextCommit::Type CommitType)
-					{
-						const FString Typed = Text.ToString().TrimStartAndEnd();
-						if (CommitType != ETextCommit::OnCleared && SetGoto && !Typed.Equals(Goto, ESearchCase::CaseSensitive))
-						{
-							SetGoto(Typed);
-						}
-					})
-				]
-			];
-	}
-
 	/** A tag-shaped badge (as the line ID's), around Content. */
 	TSharedRef<SWidget> MakeTagBadge(const TSharedRef<SWidget>& Content)
 	{
@@ -1204,36 +1160,24 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeGotoBadge(const FBangoNodeDecoratorCo
 	const bool bPrompt = Context.CommandName == TEXT("Prompts");
 	const FString Goto = Context.EntryGotos.IsValidIndex(Entry) ? Context.EntryGotos[Entry] : FString();
 	// A Speech's line shows its jump only when it has one (they're rare there; one is written in the text editor); a
-	// Prompts' option always does.
-	if (!bPrompt && Goto.IsEmpty())
+	// Prompts' option always does (an empty one is the faint pill, to type a label into).
+	if ((!bPrompt && Goto.IsEmpty()) || !Context.MakeEntryJumpTag)
 	{
 		return SNullWidget::NullWidget;
 	}
-	TFunction<void(const FString&)> SetGoto;
-	if (Context.SetEntryGoto)
-	{
-		SetGoto = [SetEntryGoto = Context.SetEntryGoto, Entry](const FString& Label)
-		{
-			FString Error;
-			if (!SetEntryGoto(Entry, Label, Error) && !Error.IsEmpty())
-			{
-				BangoYapEditor::FFieldWriter::ReportError(Error);
-			}
-		};
-	}
-	const TSharedRef<SWidget> Badge = BangoYapEntryRowPrivate::MakeTagBadge(BangoYapEntryRowPrivate::MakeGotoBox(Goto, bPrompt, SetGoto));
-	// The entry's goto line (to its label) starts at the badge's right side, where it's drawn (request 22).
-	const TSharedRef<SWidget> Anchored = Context.MakeEntryGotoAnchor ? Context.MakeEntryGotoAnchor(Entry, Badge) : Badge;
+	// BangoScripts' jump tag (v0.185), as a Then pin's: `→ label`, red while there's no such label, typed into, and the
+	// entry's goto anchor itself.
+	const TSharedRef<SWidget> Tag = Context.MakeEntryJumpTag(Entry);
 
-	// Placed at the right end of the line's row, which is the node's right edge, then moved its own width (and the
+	// Placed at the right end of the entry's header, which is the node's right edge, then moved its own width (and the
 	// gap) to the right: it hangs outside the node, its left GotoOutsideGap past the edge, growing rightwards.
 	return SNew(SBox)
-		.RenderTransform_Lambda([Badge]()
+		.RenderTransform_Lambda([Tag]()
 		{
-			return TOptional<FSlateRenderTransform>(FSlateRenderTransform(FVector2f(Badge->GetDesiredSize().X + GotoOutsideGap, 0.0f)));
+			return TOptional<FSlateRenderTransform>(FSlateRenderTransform(FVector2f(Tag->GetDesiredSize().X + GotoOutsideGap, 0.0f)));
 		})
 		[
-			Anchored
+			Tag
 		];
 }
 

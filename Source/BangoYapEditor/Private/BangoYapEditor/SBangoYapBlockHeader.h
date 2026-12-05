@@ -185,9 +185,10 @@ public:
 	static FMakeLineBadge MakeLineBadgeMaker(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
 
 	/**
-	 * The entry's jump (`->` and the label's box) in a badge of its own, to put at the right end of its header row: it
-	 * hangs outside the node's right edge (GotoOutsideGap past it), growing rightwards with longer labels. A Speech's
-	 * entry with no jump: the null widget (one is written in the text editor); a Prompts' option always has one.
+	 * The entry's jump: BangoScripts' jump tag (`Context.MakeEntryJumpTag`, as a Then pin's), to put at the right end of
+	 * its header row: it hangs outside the node's right edge (GotoOutsideGap past it), growing rightwards with longer
+	 * labels, and its goto line starts at it. A Speech's entry with no jump: the null widget (one is written in the
+	 * text editor); a Prompts' option always has one (empty: the faint pill, to type a label into).
 	 */
 	static TSharedRef<SWidget> MakeGotoBadge(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
 
