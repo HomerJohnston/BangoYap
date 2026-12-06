@@ -7,6 +7,7 @@
 #include "BangoYapFieldWriter.h"
 #include "Editor.h"
 #include "SBangoEntryDragRow.h"
+#include "SBangoFlagToggle.h"
 #include "SBangoYapEntryStatements.h"
 #include "SBangoYapLineRow.h"
 #include "SBangoYapLineSettings.h"
@@ -745,6 +746,7 @@ namespace BangoYapEntryRowPrivate
 		Once.Name = TEXT("once");
 		Once.Bit = Bango::GraphEntryOnce;
 		Once.Label = LOCTEXT("EntryRow_Once", "once");
+
 		Once.ToolTip = bPrompt ? LOCTEXT("EntryRow_OnceTipPrompt", "Once: used up when it's picked (from the prompt's next opening).")
 			: LOCTEXT("EntryRow_OnceTip", "Once: used up when it's said (from the speech's next opening).");
 
@@ -760,6 +762,7 @@ namespace BangoYapEntryRowPrivate
 		FEntryFlagItem& Fallback = Out.Items.AddDefaulted_GetRef();
 		Fallback.Name = TEXT("fallback");
 		Fallback.Bit = Bango::GraphEntryFallback;
+
 		Fallback.Label = LOCTEXT("EntryRow_Fallback", "fallback");
 		Fallback.ToolTip = bFallbackAllowed
 			? (bPrompt ? LOCTEXT("EntryRow_FallbackTipPrompt", "Fallback: shown only when no other option can be. Fallbacks go in the last slot.")
@@ -835,213 +838,6 @@ namespace BangoYapEntryRowPrivate
 		};
 	}
 
-	/** The flags as the button shows them: their labels joined by ` | ` (`once | fallback`); empty for none. */
-	FText DescribeEntryFlags(const TArray<FEntryFlagItem>& Items, const TArray<FString>& On)
-	{
-		TArray<FString> Names;
-		for (const FEntryFlagItem& Item : Items)
-		{
-			if (On.Contains(Item.Name))
-			{
-				Names.Add(Item.Label.ToString());
-			}
-		}
-		return FText::FromString(FString::Join(Names, TEXT(" | ")));
-	}
-
-	/** Makes what the flags button shows from its label (`once | fallback`, empty for none): a whole badge, say. */
-	using FWrapFlagsLabel = TFunction<TSharedRef<SWidget>(const TSharedRef<SWidget>& FlagsLabel)>;
-
-	/**
-	 * The entry's flags as one button: the ones set (`once | fallback`), nothing for none. Clicked, a dropdown with a
-	 * toggle per flag it may have; the toggles change what the dropdown shows (turning one on turns off those it
-	 * excludes, as in the script), and the changes are made when it closes (clicking anywhere else), as one undoable
-	 * change. Made then rather than at each click, since a change draws the node again, which would close it. A
-	 * misplaced flag is only listed while the entry has it: red there, and the button's label too, until it's taken off.
-	 */
-	TSharedRef<SWidget> MakeFlagsCombo(const FEntryFlags& Flags, const FSetEntryFlagItem& SetItem, const FWrapFlagsLabel& WrapLabel = nullptr)
-	{
-		const bool bCanSet = (bool)SetItem && !(GEditor && GEditor->PlayWorld);
-		const TArray<FEntryFlagItem> Items = Flags.Items;
-		const TArray<FString> Current = Flags.Current;
-		// What the dropdown has set: the entry's flags until it changes them.
-		const TSharedRef<TArray<FString>> Pending = MakeShared<TArray<FString>>(Current);
-
-		FText ToolTip = LOCTEXT("EntryRow_FlagsTip", "The entry's flags. Click to change them.");
-		for (const FEntryFlagItem& Item : Items)
-		{
-			if (!Item.bMisplaced)
-			{
-				ToolTip = FText::Format(LOCTEXT("EntryRow_FlagsTipLine", "{0}\n{1}"), ToolTip, Item.ToolTip);
-			}
-		}
-
-		auto MakeMenu = [Items, Pending, Current]() -> TSharedRef<SWidget>
-		{
-			TSharedRef<SVerticalBox> Menu = SNew(SVerticalBox);
-			for (const FEntryFlagItem& Item : Items)
-			{
-				if (Item.bMisplaced && !Current.Contains(Item.Name))
-				{
-					continue;
-				}
-				const FString Name = Item.Name;
-				const TArray<FString> Excludes = Item.Excludes;
-				const bool bMisplaced = Item.bMisplaced;
-				auto IsOn = [Pending, Name]() { return Pending->Contains(Name); };
-				Menu->AddSlot()
-				.AutoHeight()
-				[
-					SNew(SButton)
-					.Cursor(EMouseCursor::Default)
-					.ButtonStyle(FAppStyle::Get(), "SimpleButton")
-					.ContentPadding(FMargin(6, 2))
-					.ToolTipText(Item.ToolTip)
-					.OnClicked_Lambda([Pending, Name, Excludes]()
-					{
-						if (Pending->Contains(Name))
-						{
-							Pending->Remove(Name);
-						}
-						else
-						{
-							Pending->Add(Name);
-							// Turning one on turns off those it can't be with.
-							for (const FString& Excluded : Excludes)
-							{
-								Pending->Remove(Excluded);
-							}
-						}
-						return FReply::Handled();
-					})
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						.Padding(0, 0, 4, 0)
-						[
-							SNew(SBox)
-							.WidthOverride(10)
-							.HeightOverride(10)
-							[
-								SNew(SImage)
-								.Image(FAppStyle::GetBrush("Icons.Check"))
-								.DesiredSizeOverride(FVector2D(10, 10))
-								.ColorAndOpacity(BangoYapColor::LightOrange)
-								.Visibility_Lambda([IsOn]() { return IsOn() ? EVisibility::HitTestInvisible : EVisibility::Hidden; })
-							]
-						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						[
-							SNew(STextBlock)
-							.Text(Item.Label)
-							.Font_Lambda([IsOn]() { return FCoreStyle::GetDefaultFontStyle(IsOn() ? "Bold" : "Regular", 8); })
-							.ColorAndOpacity_Lambda([IsOn, bMisplaced]()
-							{
-								return FSlateColor(bMisplaced ? BangoYapColor::Red : (IsOn() ? BangoYapColor::LightOrange : BangoYapColor::LightGray));
-							})
-						]
-					]
-				];
-			}
-			return SNew(SBorder)
-				.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
-				.BorderBackgroundColor(BangoYapColor::DarkGray)
-				.Padding(2)
-				[
-					Menu
-				];
-		};
-
-		TArray<FString> MisplacedNames;
-		for (const FEntryFlagItem& Item : Items)
-		{
-			if (Item.bMisplaced)
-			{
-				MisplacedNames.Add(Item.Name);
-			}
-		}
-
-		const TSharedRef<SWidget> Label = SNew(STextBlock)
-			.Text_Lambda([Items, Pending]() { return DescribeEntryFlags(Items, *Pending); })
-			.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
-			// Nothing shown with no flags (the badge is still the button).
-			.Visibility_Lambda([Pending]() { return Pending->Num() > 0 ? EVisibility::Visible : EVisibility::Collapsed; })
-			.ColorAndOpacity_Lambda([Pending, MisplacedNames]()
-			{
-				for (const FString& Name : MisplacedNames)
-				{
-					if (Pending->Contains(Name))
-					{
-						return FSlateColor(BangoYapColor::Red);
-					}
-				}
-				return FSlateColor(Pending->Num() > 0 ? BangoYapColor::LightOrange : BangoYapColor::Gray);
-			})
-			.ToolTipText(ToolTip);
-
-		// Wrapped (a whole badge) and not editable: the badge as it is, not a button.
-		if (WrapLabel && !bCanSet)
-		{
-			return WrapLabel(Label);
-		}
-
-		return SNew(SComboButton)
-			.Cursor(EMouseCursor::Default)
-			.HasDownArrow(false)
-			.ButtonStyle(WrapLabel
-				? &FAppStyle::Get().GetWidgetStyle<FButtonStyle>("NoBorder")
-				: &FBangoYapEditorStyle::Get().GetWidgetStyle<FButtonStyle>(FBangoYapEditorStyle::ButtonStyle_RowControls))
-			.ContentPadding(WrapLabel ? FMargin(0) : FMargin(4, 0))
-			.IsEnabled(bCanSet)
-			.ToolTipText(ToolTip)
-			.MenuPlacement(MenuPlacement_BelowRightAnchor)
-			.OnGetMenuContent_Lambda(MakeMenu)
-			.OnMenuOpenChanged_Lambda([Pending, Current, Items, SetItem](bool bOpen)
-			{
-				if (bOpen)
-				{
-					*Pending = Current;
-					return;
-				}
-				const TArray<FString> Target = *Pending;
-				const bool bSame = Target.Num() == Current.Num() && !Target.ContainsByPredicate([&Current](const FString& Name) { return !Current.Contains(Name); });
-				if (bSame || !SetItem || !GEditor)
-				{
-					*Pending = Current;
-					return;
-				}
-				// Next tick: the change draws the node again, which would destroy this button inside its own callback.
-				GEditor->GetTimerManager()->SetTimerForNextTick(FTimerDelegate::CreateLambda([Pending, Current, Target, Items, SetItem]()
-				{
-					const FScopedTransaction Transaction(LOCTEXT("EntryRow_SetFlags", "Set Entry Flags"));
-					// Off first, then on, so flags that exclude each other never refuse each other.
-					for (const FEntryFlagItem& Item : Items)
-					{
-						if (Current.Contains(Item.Name) && !Target.Contains(Item.Name))
-						{
-							SetItem(Item, false);
-						}
-					}
-					for (const FEntryFlagItem& Item : Items)
-					{
-						if (!Current.Contains(Item.Name) && Target.Contains(Item.Name))
-						{
-							SetItem(Item, true);
-						}
-					}
-					// Shown as the entry is again (a refused change doesn't draw the node again).
-					*Pending = Current;
-				}));
-			})
-			.ButtonContent()
-			[
-				WrapLabel ? WrapLabel(Label) : Label
-			];
-	}
 }
 
 namespace BangoYapEntryRowPrivate
@@ -1075,41 +871,34 @@ namespace BangoYapEntryRowPrivate
 	}
 
 	/**
-	 * The flags an entry has, a tag-shaped badge each (`once`, `show once`, `fallback`), one under another; a misplaced
-	 * one red. With none, a `...` badge.
+	 * The entry's flag toggles, one under another, for each flag it may have (once, the command's own, fallback where
+	 * it can be one; a misplaced one only while it's set). A toggle that's on is always shown; one that's off only while
+	 * IsRevealed says (the pointer over the entry's line, or a moment after).
 	 */
-	TSharedRef<SWidget> MakeFlagBadgeColumn(const FEntryFlags& Flags)
+	TSharedRef<SWidget> MakeFlagToggleColumn(const FBangoNodeDecoratorContext& Context, int32 Entry, const FEntryFlags& Flags, const TFunction<bool()>& IsRevealed)
 	{
 		TSharedRef<SVerticalBox> Column = SNew(SVerticalBox);
-		bool bAny = false;
 		for (const FEntryFlagItem& Item : Flags.Items)
 		{
-			if (!Flags.Current.Contains(Item.Name))
+			const bool bOn = Flags.Current.Contains(Item.Name);
+			if (Item.bMisplaced && !bOn)
 			{
 				continue;
 			}
 			Column->AddSlot()
 			.AutoHeight()
 			.HAlign(HAlign_Left)
-			.Padding(0, bAny ? 2.0f : 0.0f, 0, 0)
+			.Padding(0, 0, 0, 2.0f)
 			[
-				MakeTagBadge(SNew(STextBlock)
-					.Text(Item.Label)
-					.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
-					.ColorAndOpacity(Item.bMisplaced ? BangoYapColor::Red : BangoYapColor::LightOrange))
-			];
-			bAny = true;
-		}
-		if (!bAny)
-		{
-			Column->AddSlot()
-			.AutoHeight()
-			.HAlign(HAlign_Left)
-			[
-				MakeTagBadge(SNew(STextBlock)
-					.Text(LOCTEXT("EntryRow_NoFlagsBadge", "..."))
-					.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
-					.ColorAndOpacity(BangoYapColor::LightGray))
+				SNew(SBox)
+				.Visibility_Lambda([bOn, IsRevealed]()
+				{
+					return bOn || (IsRevealed && IsRevealed()) ? EVisibility::Visible : EVisibility::Hidden;
+				})
+				[
+					// BangoScripts' flag badge, bound to the entry's flag (v0.204, request 25).
+					Context.MakeEntryFlagToggle ? Context.MakeEntryFlagToggle(Entry, Item.Name) : SNullWidget::NullWidget
+				]
 			];
 		}
 		return Column;
@@ -1181,43 +970,31 @@ SBangoYapEntryRow::FMakeLineBadge SBangoYapEntryRow::MakeLineBadgeMaker(const FB
 	};
 }
 
-TSharedRef<SWidget> SBangoYapEntryRow::MakeFlagBadges(const FBangoNodeDecoratorContext& Context, int32 Entry)
+TSharedRef<SWidget> SBangoYapEntryRow::MakeFlagBadges(const FBangoNodeDecoratorContext& Context, int32 Entry, const TSharedPtr<SWidget>& HoverArea)
 {
 	using namespace BangoYapEntryRowPrivate;
 	const FEntryFlags Flags = GetEntryFlags(Context, Entry, CanBeFallback(Context, Entry));
-	const FSetEntryFlagItem SetItem = MakeSetEntryFlagItem(Context, Entry);
-	const bool bNone = Flags.Current.IsEmpty();
-	const bool bCanSet = (bool)SetItem && !(GEditor && GEditor->PlayWorld);
-	// No flags and nothing to change them with (while playing): nothing.
-	if (bNone && !bCanSet)
-	{
-		return SNullWidget::NullWidget;
-	}
 
-	// The badges are the button: clicked, the flags' dropdown (changes made as it closes).
-	const TSharedRef<SWidget> Column = MakeFlagBadgeColumn(Flags);
-	const TSharedRef<SWidget> Button = MakeFlagsCombo(Flags, SetItem, [Column](const TSharedRef<SWidget>&) -> TSharedRef<SWidget> { return Column; });
-	const TWeakPtr<SComboButton> Combo = Button->GetType() == FName(TEXT("SComboButton")) ? StaticCastSharedRef<SComboButton>(Button) : TSharedPtr<SComboButton>();
+	// Off toggles show while the pointer is over the entry's line (or its toggles, which are inside it), and a moment
+	// after, so the mouse can cross onto them: the once badge's timing (FBangoHoverReveal).
+	const TWeakPtr<SWidget> WeakArea = HoverArea;
+	const TSharedRef<FBangoHoverReveal> Reveal = MakeShared<FBangoHoverReveal>();
+	TFunction<bool()> IsRevealed = [WeakArea, Reveal]()
+	{
+		const TSharedPtr<SWidget> Area = WeakArea.Pin();
+		return Reveal->Update(Area && Area->IsHovered());
+	};
+	const TSharedRef<SWidget> Column = MakeFlagToggleColumn(Context, Entry, Flags, IsRevealed);
 
 	// As the jump's tag: placed at the node's right edge, then moved its own width (and the gap) to the right, so it
-	// hangs outside the node, its left GotoOutsideGap past the edge (in line with the jump's tag above it). With no
-	// flags it's the `...` badge, seen only while the pointer is over it (or its dropdown is open).
-	return SNew(SBorder)
-		.BorderImage(FAppStyle::GetNoBrush())
-		.Padding(0)
-		.RenderTransform_Lambda([Button]()
+	// hangs outside the node, its left GotoOutsideGap past the edge (in line with the jump's tag above it).
+	return SNew(SBox)
+		.RenderTransform_Lambda([Column]()
 		{
-			return TOptional<FSlateRenderTransform>(FSlateRenderTransform(FVector2f(Button->GetDesiredSize().X + GotoOutsideGap, 0.0f)));
-		})
-		// Invisible but still there to hover (and click), when it's the `...` badge.
-		.ColorAndOpacity_Lambda([bNone, Combo]()
-		{
-			const TSharedPtr<SComboButton> Pinned = Combo.Pin();
-			const bool bShown = !bNone || (Pinned && (Pinned->IsHovered() || Pinned->IsOpen()));
-			return FLinearColor(1.0f, 1.0f, 1.0f, bShown ? 1.0f : 0.0f);
+			return TOptional<FSlateRenderTransform>(FSlateRenderTransform(FVector2f(Column->GetDesiredSize().X + GotoOutsideGap, 0.0f)));
 		})
 		[
-			Button
+			Column
 		];
 }
 
@@ -1504,7 +1281,7 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 	TSharedRef<SWidget> Content = SNullWidget::NullWidget;
 	if (bInRow)
 	{
-		Content = SNew(SOverlay)
+		TSharedRef<SOverlay> Line = SNew(SOverlay)
 			+ SOverlay::Slot()
 			[
 				SNew(SBox)
@@ -1513,16 +1290,18 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 				[
 					SNew(SBangoYapEntryStatements, Context, Entry)
 				]
-			]
-			// The entry's flags, as badges hanging outside the node's right edge (this slot's right end), their top at
-			// the line's text box's top (the line's own top), in line with the jump's tag above them.
-			+ SOverlay::Slot()
-			.HAlign(HAlign_Right)
-			.VAlign(VAlign_Top)
-			.Padding(0, 2.0f, Bango::NodePins::EdgeInset, 0)
-			[
-				MakeFlagBadges(Context, Entry)
 			];
+		// The entry's flag toggles, hanging outside the node's right edge (this slot's right end), their top at the
+		// line's text box's top (the line's own top), in line with the jump's tag above them; off ones show while the
+		// pointer is over the line.
+		Line->AddSlot()
+		.HAlign(HAlign_Right)
+		.VAlign(VAlign_Top)
+		.Padding(0, 2.0f, Bango::NodePins::EdgeInset, 0)
+		[
+			MakeFlagBadges(Context, Entry, Line)
+		];
+		Content = Line;
 	}
 	else
 	{
