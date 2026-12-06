@@ -192,6 +192,14 @@ public:
 	 */
 	static TSharedRef<SWidget> MakeGotoBadge(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
 
+	/**
+	 * The entry's flags (`once`, `show once`, `fallback`), a badge each, one under another, to put at the right end of
+	 * its line, its top at the line's: they hang outside the node's right edge (GotoOutsideGap past it), in line with
+	 * the jump's tag. Clicking them opens the flags' dropdown. With none, a `...` badge, seen only while the pointer is
+	 * over it (or the dropdown is open). Null widget for none when they can't be changed (a game playing).
+	 */
+	static TSharedRef<SWidget> MakeFlagBadges(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
+
 	/** How far outside the node's right edge the jump's badge starts. */
 	static constexpr float GotoOutsideGap = 2.0f;
 

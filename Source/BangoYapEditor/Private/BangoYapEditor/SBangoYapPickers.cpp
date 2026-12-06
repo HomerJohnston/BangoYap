@@ -164,6 +164,7 @@ TSharedRef<SWidget> SBangoYapCharacterPicker::MakeSpeakerRow(const FLevelSpeaker
 	}
 
 	return SNew(SButton)
+		.Cursor(EMouseCursor::Default)
 		.ButtonStyle(FAppStyle::Get(), "SimpleButton")
 		.ContentPadding(FMargin(2))
 		.OnClicked_Lambda([this, Ref]()
@@ -297,6 +298,7 @@ TSharedRef<SWidget> SBangoYapMoodPicker::MakeMoodButton(const FString& Mood, con
 	const bool bSelected = Mood == Current;
 
 	return SNew(SButton)
+		.Cursor(EMouseCursor::Default)
 		.ButtonStyle(FAppStyle::Get(), "SimpleButton")
 		.ToolTipText(InToolTip)
 		.ContentPadding(FMargin(2))

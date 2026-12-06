@@ -402,6 +402,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeSpeaker()
 	if (CanEdit())
 	{
 		Speaker = SAssignNew(SpeakerCombo, SComboButton)
+		.Cursor(EMouseCursor::Default)
 		.HasDownArrow(false)
 		.ButtonStyle(FAppStyle::Get(), "NoBorder")
 		.ContentPadding(0)
@@ -496,6 +497,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeMoodIcon()
 	}
 
 	return SAssignNew(MoodCombo, SComboButton)
+		.Cursor(EMouseCursor::Default)
 		.HasDownArrow(false)
 		.ButtonStyle(FAppStyle::Get(), "SimpleButton")
 		.ContentPadding(0)
@@ -694,7 +696,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTextColumn()
 				+ SOverlay::Slot()
 				.VAlign(VAlign_Bottom)
 				.HAlign(HAlign_Right)
-				.Padding(0, 0, -3, -2)
+				.Padding(0, 0, 1, 1)
 				[
 					MakeLineIDTag()
 				]
@@ -733,6 +735,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTextColumn()
 
 	// Clicking anywhere on the texts opens the text editor (the corner widgets take their own clicks).
 	return SAssignNew(TextCombo, SComboButton)
+		.Cursor(EMouseCursor::Default)
 		.HasDownArrow(false)
 		.ButtonStyle(FAppStyle::Get(), "NoBorder")
 		.ContentPadding(0)
@@ -882,7 +885,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeLineIDTag()
 	if (bHasKey)
 	{
 		IDText = SNew(STextBlock)
-			.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
+			.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
 			// As Yap: white with audio, dark without (Yap's is black; a little lighter here, to read).
 			.ColorAndOpacity_Lambda([this]()
 			{
@@ -934,9 +937,9 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeLineIDTag()
 		.Padding(0, 0, 2, 0)
 		[
 			SNew(SButton)
+			.Cursor(EMouseCursor::Default)
 			.ButtonStyle(&FBangoYapEditorStyle::Get().GetWidgetStyle<FButtonStyle>(FBangoYapEditorStyle::ButtonStyle_RowControls))
 			.ContentPadding(FMargin(3, 2))
-			.Cursor(EMouseCursor::Default)
 			.Visibility_Lambda([this]() { return GetShownAudio() ? EVisibility::Visible : EVisibility::Collapsed; })
 			.ToolTipText_Lambda([this]()
 			{

@@ -129,6 +129,7 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeAddLine(const FBangoNodeDecora
 		.HAlign(HAlign_Left)
 		[
 			SNew(SButton)
+			.Cursor(EMouseCursor::Default)
 			.ButtonStyle(FAppStyle::Get(), "SimpleButton")
 			.ContentPadding(FMargin(4, 1))
 			.ToolTipText(bPrompt ? LOCTEXT("AddLineTip_Prompt", "Give the entry its option: a line with a new line ID.") : LOCTEXT("AddLineTip", "Give the entry its line, with a new line ID."))

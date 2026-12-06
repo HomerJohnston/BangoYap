@@ -409,6 +409,7 @@ TSharedRef<SWidget> SBangoYapBlockHeader::MakeConfigButton()
 	}
 
 	return SAssignNew(ConfigCombo, SComboButton)
+		.Cursor(EMouseCursor::Default)
 		.HasDownArrow(false)
 		.ButtonStyle(FAppStyle::Get(), "SimpleButton")
 		.ContentPadding(FMargin(4, 0))
@@ -595,6 +596,7 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeSenseButton(const FString& Condition,
 	.MinDesiredWidth(42)
 	[
 		SNew(SButton)
+		.Cursor(EMouseCursor::Default)
 		.ButtonStyle(&FBangoYapEditorStyle::Get().GetWidgetStyle<FButtonStyle>(FBangoYapEditorStyle::ButtonStyle_RowControls))
 		.ContentPadding(FMargin(2, 1))
 		.IsEnabled(bCanToggle)
@@ -671,6 +673,7 @@ namespace BangoYapEntryRowPrivate
 	TSharedRef<SWidget> MakeAddButton(const FText& Label, const FText& Tip, TFunction<void()> OnClicked)
 	{
 		return SNew(SButton)
+			.Cursor(EMouseCursor::Default)
 			.ButtonStyle(FAppStyle::Get(), "SimpleButton")
 			.ContentPadding(FMargin(4, 1))
 			.ToolTipText(Tip)
@@ -890,6 +893,7 @@ namespace BangoYapEntryRowPrivate
 				.AutoHeight()
 				[
 					SNew(SButton)
+					.Cursor(EMouseCursor::Default)
 					.ButtonStyle(FAppStyle::Get(), "SimpleButton")
 					.ContentPadding(FMargin(6, 2))
 					.ToolTipText(Item.ToolTip)
@@ -986,6 +990,7 @@ namespace BangoYapEntryRowPrivate
 		}
 
 		return SNew(SComboButton)
+			.Cursor(EMouseCursor::Default)
 			.HasDownArrow(false)
 			.ButtonStyle(WrapLabel
 				? &FAppStyle::Get().GetWidgetStyle<FButtonStyle>("NoBorder")
@@ -1051,6 +1056,7 @@ namespace BangoYapEntryRowPrivate
 				.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Icon_IDTag))
 				.BorderBackgroundColor(BangoYapColor::DarkGray)
 				.Padding(5, 2, 5, 2)
+				.VAlign(VAlign_Center)
 				[
 					Content
 				]
@@ -1063,30 +1069,50 @@ namespace BangoYapEntryRowPrivate
 	 */
 	TSharedRef<SWidget> MakeLineBadge(const FEntryFlags& Flags, const FSetEntryFlagItem& SetItem, const TSharedRef<SWidget>& IDText)
 	{
-		const TSharedRef<SWidget> IDBadge = MakeFlagsCombo(Flags, SetItem, [IDText](const TSharedRef<SWidget>& FlagsLabel) -> TSharedRef<SWidget>
+		// Just the ID now: the flags have badges of their own, outside the node (SBangoYapEntryRow::MakeFlagBadges),
+		// which open their dropdown. A line with no key has none.
+		return IDText == SNullWidget::NullWidget ? SNullWidget::NullWidget : MakeTagBadge(IDText);
+	}
+
+	/**
+	 * The flags an entry has, a tag-shaped badge each (`once`, `show once`, `fallback`), one under another; a misplaced
+	 * one red. With none, a `...` badge.
+	 */
+	TSharedRef<SWidget> MakeFlagBadgeColumn(const FEntryFlags& Flags)
+	{
+		TSharedRef<SVerticalBox> Column = SNew(SVerticalBox);
+		bool bAny = false;
+		for (const FEntryFlagItem& Item : Flags.Items)
 		{
-			TSharedRef<SHorizontalBox> Content = SNew(SHorizontalBox);
-			const bool bHasID = IDText != SNullWidget::NullWidget;
-			if (bHasID)
+			if (!Flags.Current.Contains(Item.Name))
 			{
-				Content->AddSlot()
-				.AutoWidth()
-				.VAlign(VAlign_Center)
-				[
-					IDText
-				];
+				continue;
 			}
-			// Collapsed with no flags, taking its gap with it.
-			Content->AddSlot()
-			.AutoWidth()
-			.VAlign(VAlign_Center)
-			.Padding(bHasID ? 6.0f : 0.0f, 0, 0, 0)
+			Column->AddSlot()
+			.AutoHeight()
+			.HAlign(HAlign_Left)
+			.Padding(0, bAny ? 2.0f : 0.0f, 0, 0)
 			[
-				FlagsLabel
+				MakeTagBadge(SNew(STextBlock)
+					.Text(Item.Label)
+					.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
+					.ColorAndOpacity(Item.bMisplaced ? BangoYapColor::Red : BangoYapColor::LightOrange))
 			];
-			return MakeTagBadge(Content);
-		});
-		return IDBadge;
+			bAny = true;
+		}
+		if (!bAny)
+		{
+			Column->AddSlot()
+			.AutoHeight()
+			.HAlign(HAlign_Left)
+			[
+				MakeTagBadge(SNew(STextBlock)
+					.Text(LOCTEXT("EntryRow_NoFlagsBadge", "..."))
+					.Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
+					.ColorAndOpacity(BangoYapColor::LightGray))
+			];
+		}
+		return Column;
 	}
 }
 
@@ -1153,6 +1179,46 @@ SBangoYapEntryRow::FMakeLineBadge SBangoYapEntryRow::MakeLineBadgeMaker(const FB
 	{
 		return BangoYapEntryRowPrivate::MakeLineBadge(Flags, SetItem, IDText);
 	};
+}
+
+TSharedRef<SWidget> SBangoYapEntryRow::MakeFlagBadges(const FBangoNodeDecoratorContext& Context, int32 Entry)
+{
+	using namespace BangoYapEntryRowPrivate;
+	const FEntryFlags Flags = GetEntryFlags(Context, Entry, CanBeFallback(Context, Entry));
+	const FSetEntryFlagItem SetItem = MakeSetEntryFlagItem(Context, Entry);
+	const bool bNone = Flags.Current.IsEmpty();
+	const bool bCanSet = (bool)SetItem && !(GEditor && GEditor->PlayWorld);
+	// No flags and nothing to change them with (while playing): nothing.
+	if (bNone && !bCanSet)
+	{
+		return SNullWidget::NullWidget;
+	}
+
+	// The badges are the button: clicked, the flags' dropdown (changes made as it closes).
+	const TSharedRef<SWidget> Column = MakeFlagBadgeColumn(Flags);
+	const TSharedRef<SWidget> Button = MakeFlagsCombo(Flags, SetItem, [Column](const TSharedRef<SWidget>&) -> TSharedRef<SWidget> { return Column; });
+	const TWeakPtr<SComboButton> Combo = Button->GetType() == FName(TEXT("SComboButton")) ? StaticCastSharedRef<SComboButton>(Button) : TSharedPtr<SComboButton>();
+
+	// As the jump's tag: placed at the node's right edge, then moved its own width (and the gap) to the right, so it
+	// hangs outside the node, its left GotoOutsideGap past the edge (in line with the jump's tag above it). With no
+	// flags it's the `...` badge, seen only while the pointer is over it (or its dropdown is open).
+	return SNew(SBorder)
+		.BorderImage(FAppStyle::GetNoBrush())
+		.Padding(0)
+		.RenderTransform_Lambda([Button]()
+		{
+			return TOptional<FSlateRenderTransform>(FSlateRenderTransform(FVector2f(Button->GetDesiredSize().X + GotoOutsideGap, 0.0f)));
+		})
+		// Invisible but still there to hover (and click), when it's the `...` badge.
+		.ColorAndOpacity_Lambda([bNone, Combo]()
+		{
+			const TSharedPtr<SComboButton> Pinned = Combo.Pin();
+			const bool bShown = !bNone || (Pinned && (Pinned->IsHovered() || Pinned->IsOpen()));
+			return FLinearColor(1.0f, 1.0f, 1.0f, bShown ? 1.0f : 0.0f);
+		})
+		[
+			Button
+		];
 }
 
 TSharedRef<SWidget> SBangoYapEntryRow::MakeGotoBadge(const FBangoNodeDecoratorContext& Context, int32 Entry)
@@ -1438,11 +1504,24 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 	TSharedRef<SWidget> Content = SNullWidget::NullWidget;
 	if (bInRow)
 	{
-		Content = SNew(SBox)
-			.Padding(FMargin(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 2.0f, Bango::NodePins::EdgeInset, 2.0f))
-			.RenderOpacity(bEntryDisabled ? 0.4f : 1.0f)
+		Content = SNew(SOverlay)
+			+ SOverlay::Slot()
 			[
-				SNew(SBangoYapEntryStatements, Context, Entry)
+				SNew(SBox)
+				.Padding(FMargin(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 2.0f, Bango::NodePins::EdgeInset, 2.0f))
+				.RenderOpacity(bEntryDisabled ? 0.4f : 1.0f)
+				[
+					SNew(SBangoYapEntryStatements, Context, Entry)
+				]
+			]
+			// The entry's flags, as badges hanging outside the node's right edge (this slot's right end), their top at
+			// the line's text box's top (the line's own top), in line with the jump's tag above them.
+			+ SOverlay::Slot()
+			.HAlign(HAlign_Right)
+			.VAlign(VAlign_Top)
+			.Padding(0, 2.0f, Bango::NodePins::EdgeInset, 0)
+			[
+				MakeFlagBadges(Context, Entry)
 			];
 	}
 	else
@@ -1535,9 +1614,9 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 			SNew(SBorder)
 			.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
 			.BorderBackgroundColor(BadgeColor.CopyWithNewOpacity(bContinues ? 0.25f : 0.6f))
-			.HAlign(HAlign_Center)
+			.HAlign(HAlign_Fill)
 			.VAlign(VAlign_Center)
-			.Padding(FMargin(2, 0))
+			.Padding(FMargin(0, 0))
 			[
 				SAssignNew(SlotBox, SEditableText)
 				.Text(FText::AsNumber(Slot))

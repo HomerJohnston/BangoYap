@@ -93,6 +93,7 @@ void SBangoYapTextEditor::Construct(const FArguments& InArgs)
 		.Padding(4, 0, 0, 0)
 		[
 			SNew(SButton)
+			.Cursor(EMouseCursor::Default)
 			.Text(LOCTEXT("TextEditor_NewID", "New ID"))
 			.ToolTipText(LOCTEXT("TextEditor_NewID_ToolTip", "A new ID in the project's form (Project Settings > Plugins > Yap > Line ID Format). Its digits are random: check it doesn't clash."))
 			.OnClicked_Lambda([this]()
@@ -141,6 +142,7 @@ void SBangoYapTextEditor::Construct(const FArguments& InArgs)
 		.Padding(0, 0, 4, 0)
 		[
 			SNew(SButton)
+			.Cursor(EMouseCursor::Default)
 			.ButtonStyle(FAppStyle::Get(), "PrimaryButton")
 			.Text(LOCTEXT("TextEditor_Apply", "Apply"))
 			.ToolTipText(LOCTEXT("TextEditor_Apply_ToolTip", "Write the changes into the script (Ctrl+Enter)"))
@@ -150,6 +152,7 @@ void SBangoYapTextEditor::Construct(const FArguments& InArgs)
 		.AutoWidth()
 		[
 			SNew(SButton)
+			.Cursor(EMouseCursor::Default)
 			.Text(LOCTEXT("TextEditor_Cancel", "Cancel"))
 			.OnClicked_Lambda([this]() { OnCancel.ExecuteIfBound(); return FReply::Handled(); })
 		]
