@@ -1054,12 +1054,14 @@ FText SBangoYapLineRow::GetDialogueToolTip() const
 {
 	const FText Hint = CanEdit() ? LOCTEXT("DialogueText_ClickToEdit", "Click to edit") : FText::GetEmpty();
 
-	if (Problems.Num() == 0)
-	{
-		return Hint;
-	}
-
 	TArray<FText> Lines(Problems);
+	if (Data.Text.bFormatted)
+	{
+		// The row shows the pattern; say what fills its placeholders.
+		Lines.Add(Data.Text.FormatValues.IsEmpty()
+			? LOCTEXT("DialogueText_Formatted_NoValues", "Formatted (FormatText), with no values.")
+			: FText::Format(LOCTEXT("DialogueText_Formatted", "Formatted with: {0}"), FText::FromString(Data.Text.FormatValues)));
+	}
 	if (!Hint.IsEmpty())
 	{
 		Lines.Add(Hint);

@@ -61,21 +61,39 @@ namespace BangoYapEditor
 	/** That field's text, trimmed, or empty if it isn't there (an optional argument not passed). */
 	FString GetFieldText(const FBangoNodeLayout& Layout, const TCHAR* Label);
 
-	/** A text field, read: the literal's source text and key, or the expression as written. */
+	/**
+	 * A text field, read: the literal's source text and key, or the expression as written. A formatted line,
+	 * `FormatText(TEXT("UXA010", "You have {0} coins."), _coins)`, reads as its pattern (bLiteral and bFormatted): its
+	 * source and key are the pattern's (its key is the line's ID, as Bango::GetTextKey gives it while playing), and
+	 * FormatValues keeps the values after it, so a change to the pattern is written back inside the same FormatText.
+	 */
 	struct FTextValue
 	{
 		/** The field has something in it. */
 		bool bPresent = false;
-		/** It's a text literal (TEXT, TEXT_NS, TEXT_INV); otherwise Source is the expression as written. */
+		/** It's a text literal (TEXT, TEXT_NS, TEXT_INV), or FormatText of one; otherwise Source is the expression as written. */
 		bool bLiteral = false;
+		/** FormatText(literal, values...): Source and Key are the pattern's, and its placeholders are filled while playing. */
+		bool bFormatted = false;
 		/** TEXT_INV: no key, so no line ID and no audio. */
 		bool bInvariant = false;
 		FString Source;
 		FString Key;
 		/** The literal as read (its namespace and notes), to write back changed. */
 		FBangoTextLiteral Literal;
+		/** For bFormatted: the values after the pattern as written (`_coins, _total`), without the comma before them. */
+		FString FormatValues;
+
+		/** Script text for this field with its literal replaced by LiteralScript: inside FormatText(..., values) if it was formatted. */
+		FString WrapLiteral(const FString& LiteralScript) const;
 	};
 	FTextValue ReadTextField(const FBangoNodeLayout& Layout, const TCHAR* Label);
+
+	/**
+	 * Reads `FormatText(<text literal>, values...)`: the literal as script text, and the values after it as written
+	 * (without the comma). False if Text isn't a FormatText call whose first argument is a text literal.
+	 */
+	bool ParseFormatTextCall(const FString& Text, FBangoTextLiteral& OutPattern, FString& OutValues);
 
 	/** The project's character with this ID (its Character ID, or its asset's name), loading it if need be. */
 	UYapCharacterAsset* FindCharacter(FName CharacterID);

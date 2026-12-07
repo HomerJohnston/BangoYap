@@ -262,9 +262,11 @@ BangoYapEditor::FTextValue BangoYapEditor::ReadTextField(const FBangoNodeLayout&
 
 	Value.bPresent = true;
 	FBangoTextLiteral Literal;
-	if (Bango::ParseTextLiteral(Text, Literal))
+	const bool bPlain = Bango::ParseTextLiteral(Text, Literal);
+	if (bPlain || ParseFormatTextCall(Text, Literal, Value.FormatValues))
 	{
 		Value.bLiteral = true;
+		Value.bFormatted = !bPlain;
 		Value.bInvariant = Literal.bInvariant;
 		Value.Source = Literal.Source;
 		Value.Key = Literal.bInvariant ? FString() : Literal.Key;
@@ -275,6 +277,93 @@ BangoYapEditor::FTextValue BangoYapEditor::ReadTextField(const FBangoNodeLayout&
 		Value.Source = Text;
 	}
 	return Value;
+}
+
+FString BangoYapEditor::FTextValue::WrapLiteral(const FString& LiteralScript) const
+{
+	if (!bFormatted)
+	{
+		return LiteralScript;
+	}
+	return FormatValues.IsEmpty()
+		? FString::Printf(TEXT("FormatText(%s)"), *LiteralScript)
+		: FString::Printf(TEXT("FormatText(%s, %s)"), *LiteralScript, *FormatValues);
+}
+
+bool BangoYapEditor::ParseFormatTextCall(const FString& Text, FBangoTextLiteral& OutPattern, FString& OutValues)
+{
+	static const FString Name = TEXT("FormatText");
+	const FString Trimmed = Text.TrimStartAndEnd();
+	if (!Trimmed.StartsWith(Name, ESearchCase::CaseSensitive))
+	{
+		return false;
+	}
+
+	int32 Open = Name.Len();
+	while (Open < Trimmed.Len() && FChar::IsWhitespace(Trimmed[Open]))
+	{
+		++Open;
+	}
+	if (Open >= Trimmed.Len() || Trimmed[Open] != TEXT('(') || Trimmed[Trimmed.Len() - 1] != TEXT(')'))
+	{
+		return false;
+	}
+
+	// Walk the arguments: find the comma that ends the first one, and check the call's ( closes at the very end
+	// (so `FormatText(a, b) + x` isn't read as one call). Brackets inside strings don't count.
+	int32 Depth = 0;
+	int32 FirstComma = INDEX_NONE;
+	int32 Close = INDEX_NONE;
+	bool bInString = false;
+	for (int32 Index = Open; Index < Trimmed.Len(); ++Index)
+	{
+		const TCHAR Char = Trimmed[Index];
+		if (bInString)
+		{
+			if (Char == TEXT('\\'))
+			{
+				++Index; // an escape: skip what it escapes
+			}
+			else if (Char == TEXT('"'))
+			{
+				bInString = false;
+			}
+			continue;
+		}
+		if (Char == TEXT('"'))
+		{
+			bInString = true;
+		}
+		else if (Char == TEXT('(') || Char == TEXT('[') || Char == TEXT('{'))
+		{
+			++Depth;
+		}
+		else if (Char == TEXT(')') || Char == TEXT(']') || Char == TEXT('}'))
+		{
+			if (--Depth == 0)
+			{
+				Close = Index;
+				break;
+			}
+		}
+		else if (Char == TEXT(',') && Depth == 1 && FirstComma == INDEX_NONE)
+		{
+			FirstComma = Index;
+		}
+	}
+	if (Close != Trimmed.Len() - 1)
+	{
+		return false;
+	}
+
+	const int32 PatternEnd = FirstComma != INDEX_NONE ? FirstComma : Close;
+	const FString Pattern = Trimmed.Mid(Open + 1, PatternEnd - Open - 1).TrimStartAndEnd();
+	if (!Bango::ParseTextLiteral(Pattern, OutPattern))
+	{
+		return false;
+	}
+	OutValues = FirstComma != INDEX_NONE ? Trimmed.Mid(FirstComma + 1, Close - FirstComma - 1).TrimStartAndEnd() : FString();
+	return true;
 }
 
 UYapCharacterAsset* BangoYapEditor::FindCharacter(FName CharacterID)

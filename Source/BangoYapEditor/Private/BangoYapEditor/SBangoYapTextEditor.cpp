@@ -34,6 +34,18 @@ namespace BangoYapTextEditorPrivate
 			? FText::Format(LOCTEXT("TextEditor_Expression", "Written as an expression ({0}): applying a change here replaces it with a text."), FText::FromString(Value.Source))
 			: FText::GetEmpty();
 	}
+
+	static FText FormatNote(const FTextValue& Value)
+	{
+		if (!Value.bFormatted)
+		{
+			return FText::GetEmpty();
+		}
+		return Value.FormatValues.IsEmpty()
+			? LOCTEXT("TextEditor_Formatted_NoValues", "Formatted (FormatText), with no values.")
+			: FText::Format(LOCTEXT("TextEditor_Formatted", "Formatted (FormatText): {0}, {1}, ... are filled in with {2} while playing. Edit the values in the script."),
+				FText::FromString(TEXT("{0}")), FText::FromString(TEXT("{1}")), FText::FromString(Value.FormatValues));
+	}
 }
 
 void SBangoYapTextEditor::Construct(const FArguments& InArgs)
@@ -64,6 +76,13 @@ void SBangoYapTextEditor::Construct(const FArguments& InArgs)
 			.AutoWrapText(true)
 		]
 	];
+	if (!FormatNote(Text).IsEmpty())
+	{
+		Box->AddSlot().AutoHeight().Padding(0, 2, 0, 0)
+		[
+			SNew(STextBlock).Text(FormatNote(Text)).AutoWrapText(true).ColorAndOpacity(BangoYapColor::LightGray).Font(FCoreStyle::GetDefaultFontStyle("Italic", 8))
+		];
+	}
 	if (!ExpressionNote(Text).IsEmpty())
 	{
 		Box->AddSlot().AutoHeight().Padding(0, 2, 0, 0)
@@ -199,7 +218,8 @@ FString SBangoYapTextEditor::MakeLiteral(const FTextValue& Original, const FStri
 	Literal.Source = Source;
 	Literal.bInvariant = Key.IsEmpty();
 	Literal.Key = Key;
-	return Bango::MakeTextLiteral(Literal);
+	// A formatted line keeps its FormatText and its values: only the pattern changes.
+	return Original.WrapLiteral(Bango::MakeTextLiteral(Literal));
 }
 
 void SBangoYapTextEditor::Apply()

@@ -125,7 +125,8 @@ FBangoYapLineTiming BangoYapEditor::ComputeLineTiming(const FTextValue& Text, co
 	{
 		Timing.bEstimate = true;
 	}
-	if (Text.bPresent && !Text.bLiteral)
+	// An expression, or a formatted line (its values change its length), is only known while playing.
+	if (Text.bPresent && (!Text.bLiteral || Text.bFormatted))
 	{
 		Timing.bEstimate = true;
 	}

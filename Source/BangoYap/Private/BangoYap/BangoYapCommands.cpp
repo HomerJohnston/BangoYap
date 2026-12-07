@@ -31,6 +31,7 @@
 #include "Bango.h"
 #include "BangoCommand.h"
 #include "BangoLog.h"
+#include "BangoText.h"
 #include "BangoTypes.h"
 #include "BangoYap/BangoYapLog.h"
 #include "YapBase/YapCharacterComponent.h"
@@ -289,11 +290,15 @@ namespace BangoYapPrivate
 		return Value ? Value->GetString() : FString();
 	}
 
-	/** The line's ID: its text's key. Empty for a text with no key (INVTEXT, ToText). */
+	/**
+	 * The line's ID: its text's key, or for a formatted text (FormatText(TEXT("UXA010", "{0} coins"), _coins)) its
+	 * pattern's key. Empty for a text with no key (TEXT_INV, ToText, or formatted from one).
+	 */
 	static FString GetLineID(const FText& Text)
 	{
-		const TOptional<FString> Key = FTextInspector::GetKey(Text);
-		return Key.IsSet() ? Key.GetValue() : FString();
+		FString Key;
+		Bango::GetTextKey(Text, Key);
+		return Key;
 	}
 
 	// ---- Characters: entities
