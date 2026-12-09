@@ -20,6 +20,7 @@
 #include "Widgets/Input/SEditableText.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SConstraintCanvas.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SNullWidget.h"
 #include "Widgets/SOverlay.h"
@@ -27,6 +28,7 @@
 #include "ScopedTransaction.h"
 #include "TimerManager.h"
 #include "EdGraph/EdGraphNode.h"
+#include "SGraphPanel.h"
 #include "Framework/Application/SlateApplication.h"
 #include "UObject/ObjectKey.h"
 #include "YapBase/YapSpeechConfig.h"
@@ -148,6 +150,13 @@ FBangoYapBlockData FBangoYapBlockData::FromContext(const FBangoNodeDecoratorCont
 		Data.Advance = ReadSetting(Layout, ELineSetting::Advance);
 	}
 
+	if (Data.Kind == EBangoYapBlockKind::Prompt)
+	{
+		const FString ModeText = GetFieldText(Layout, TEXT("Mode"));
+		Data.bDeferred = ModeText == TEXT("DEFERRED") || ModeText == TEXT("2");
+		Data.bModeExpression = !(ModeText.IsEmpty() || ModeText == TEXT("nil") || ModeText == TEXT("1") || Data.bDeferred);
+	}
+
 	const FString NameText = GetFieldText(Layout, Data.GetNameLabel());
 	if (!NameText.IsEmpty() && NameText != TEXT("nil"))
 	{
@@ -186,6 +195,13 @@ bool FBangoYapBlockData::HeaderCoversField(const FBangoNodeDecoratorContext& Con
 		{
 			return ReadSetting(Layout, ELineSetting::Advance).Kind != FSettingValue::EKind::Expression;
 		}
+	}
+
+	// Prompts' Mode: the header's label shows it (and switches it), unless it's an expression.
+	if (Kind.IsSet() && Kind.GetValue() == EBangoYapBlockKind::Prompt && Label == TEXT("Mode"))
+	{
+		const FString Text = GetFieldText(Layout, TEXT("Mode"));
+		return Text.IsEmpty() || Text == TEXT("nil") || Text == TEXT("1") || Text == TEXT("2") || Text == TEXT("DEFERRED");
 	}
 
 	const TCHAR* NameLabel = bConversation ? TEXT("Name") : TEXT("Config");
@@ -284,8 +300,18 @@ TSharedRef<SWidget> SBangoYapBlockHeader::MakeKindLabel()
 			HeaderToolTip = LOCTEXT("Header_Talk_ToolTip", "A speech: the lines in its block, said one after another (run all) or one of them. In a Conversation, part of it; otherwise free speech.");
 			break;
 		case EBangoYapBlockKind::Prompt:
-			Label = LOCTEXT("Header_Prompt", "Prompts");
-			HeaderToolTip = LOCTEXT("Header_Prompt_ToolTip", "A player prompt: one option per slot, its first eligible line; the picked one is said, then its -> jumps. Must be in a Conversation.");
+			if (Data.bDeferred)
+			{
+				Label = LOCTEXT("Header_PromptDeferred", "Prompts (deferred)");
+				HeaderToolTip = LOCTEXT("Header_PromptDeferred_ToolTip", "Deferred prompts: queues one option per slot (its first eligible line) and shows nothing. RunQueuedPrompts() shows every queued option as one prompt; nothing may wait in between. Must be in a Conversation.\nClick to show the options here instead.");
+			}
+			else
+			{
+				Label = LOCTEXT("Header_Prompt", "Prompts");
+				HeaderToolTip = Data.bModeExpression
+					? LOCTEXT("Header_Prompt_Expression_ToolTip", "A player prompt. Its Mode is only known while playing (change it in the node's Mode field).")
+					: LOCTEXT("Header_Prompt_ToolTip", "A player prompt: one option per slot, its first eligible line; the picked one is said, then its -> jumps. Must be in a Conversation.\nClick to defer it: queue its options for RunQueuedPrompts().");
+			}
 			break;
 		default:
 			Label = LOCTEXT("Header_Conversation", "Conversation");
@@ -293,12 +319,33 @@ TSharedRef<SWidget> SBangoYapBlockHeader::MakeKindLabel()
 			break;
 	}
 
-	return SNew(STextBlock)
+	TSharedRef<SWidget> Text = SNew(STextBlock)
 		.Text(Label)
 		.ToolTipText(HeaderToolTip)
 		.Font(BangoYapBlockHeaderPrivate::HeaderFont())
-		.ColorAndOpacity(BangoYapColor::White)
+		.ColorAndOpacity(Data.bDeferred ? BangoYapColor::LightGray : BangoYapColor::White)
 		.SimpleTextMode(true);
+
+	if (Data.Kind != EBangoYapBlockKind::Prompt)
+	{
+		return Text;
+	}
+
+	// Prompts: click to switch between showing the options now and deferring them (DEFERRED; now is written as nil).
+	return SNew(SButton)
+		.Cursor(EMouseCursor::Default)
+		.ButtonStyle(FAppStyle::Get(), "SimpleButton")
+		.ContentPadding(FMargin(0))
+		.IsEnabled(Data.Writer.CanEdit() && !Data.bModeExpression)
+		.ToolTipText(HeaderToolTip)
+		.OnClicked_Lambda([this]()
+		{
+			SetFields({ { TEXT("Mode"), Data.bDeferred ? FString(TEXT("nil")) : FString(TEXT("DEFERRED")) } });
+			return FReply::Handled();
+		})
+		[
+			Text
+		];
 }
 
 TSharedRef<SWidget> SBangoYapBlockHeader::MakeSequencingButton()
@@ -870,10 +917,27 @@ namespace BangoYapEntryRowPrivate
 		return IDText == SNullWidget::NullWidget ? SNullWidget::NullWidget : MakeTagBadge(IDText);
 	}
 
+	/** Whether Node is selected in the graph panel that Widget is drawn in (found by walking up from Widget). */
+	bool IsNodeSelected(const TSharedPtr<SWidget>& Widget, UEdGraphNode* Node)
+	{
+		if (!Node)
+		{
+			return false;
+		}
+		for (TSharedPtr<SWidget> Current = Widget; Current.IsValid(); Current = Current->GetParentWidget())
+		{
+			if (Current->GetType() == TEXT("SGraphPanel"))
+			{
+				return StaticCastSharedPtr<SGraphPanel>(Current)->SelectionManager.IsNodeSelected(Node);
+			}
+		}
+		return false;
+	}
+
 	/**
 	 * The entry's flag toggles, one under another, for each flag it may have (once, the command's own, fallback where
 	 * it can be one; a misplaced one only while it's set). A toggle that's on is always shown; one that's off only while
-	 * IsRevealed says (the pointer over the entry's line, or a moment after).
+	 * IsRevealed says (the node is selected). Hidden ones take no room, so the ones that are on stack together.
 	 */
 	TSharedRef<SWidget> MakeFlagToggleColumn(const FBangoNodeDecoratorContext& Context, int32 Entry, const FEntryFlags& Flags, const TFunction<bool()>& IsRevealed)
 	{
@@ -893,7 +957,7 @@ namespace BangoYapEntryRowPrivate
 				SNew(SBox)
 				.Visibility_Lambda([bOn, IsRevealed]()
 				{
-					return bOn || (IsRevealed && IsRevealed()) ? EVisibility::Visible : EVisibility::Hidden;
+					return bOn || (IsRevealed && IsRevealed()) ? EVisibility::Visible : EVisibility::Collapsed;
 				})
 				[
 					// BangoScripts' flag badge, bound to the entry's flag (v0.204, request 25).
@@ -970,32 +1034,43 @@ SBangoYapEntryRow::FMakeLineBadge SBangoYapEntryRow::MakeLineBadgeMaker(const FB
 	};
 }
 
-TSharedRef<SWidget> SBangoYapEntryRow::MakeFlagBadges(const FBangoNodeDecoratorContext& Context, int32 Entry, const TSharedPtr<SWidget>& HoverArea)
+TSharedRef<SWidget> SBangoYapEntryRow::HangOutside(const TSharedRef<SWidget>& Content, float VerticalAnchor)
+{
+	// A canvas filling the area, with Content's left edge anchored GotoOutsideGap past the area's right end (and its
+	// top, or middle, at the area's): it's laid out there directly, overflowing to the right, so it's in place the
+	// frame its size changes. (A render transform made from Content's desired size lagged a frame: an attribute is
+	// read before the widget's children work out their new desired size, so a column that grew, as the off flag
+	// toggles appeared on selecting the node, was drawn one frame inside the node.)
+	return SNew(SConstraintCanvas)
+		+ SConstraintCanvas::Slot()
+		.Anchors(FAnchors(1.0f, VerticalAnchor))
+		.Alignment(FVector2D(0.0f, VerticalAnchor))
+		.AutoSize(true)
+		.Offset(FMargin(GotoOutsideGap, 0.0f, 0.0f, 0.0f))
+		[
+			Content
+		];
+}
+
+TSharedRef<SWidget> SBangoYapEntryRow::MakeFlagBadges(const FBangoNodeDecoratorContext& Context, int32 Entry)
 {
 	using namespace BangoYapEntryRowPrivate;
 	const FEntryFlags Flags = GetEntryFlags(Context, Entry, CanBeFallback(Context, Entry));
 
-	// Off toggles show while the pointer is over the entry's line (or its toggles, which are inside it), and a moment
-	// after, so the mouse can cross onto them: the once badge's timing (FBangoHoverReveal).
-	const TWeakPtr<SWidget> WeakArea = HoverArea;
-	const TSharedRef<FBangoHoverReveal> Reveal = MakeShared<FBangoHoverReveal>();
-	TFunction<bool()> IsRevealed = [WeakArea, Reveal]()
+	// Off toggles show while the node is selected (to turn one on); on ones always do. Selection is the graph panel's,
+	// found from the badges' own widget (set once the column exists).
+	const TSharedRef<TWeakPtr<SWidget>> Self = MakeShared<TWeakPtr<SWidget>>();
+	TWeakObjectPtr<UEdGraphNode> WeakNode = Context.GraphNode;
+	TFunction<bool()> IsRevealed = [Self, WeakNode]()
 	{
-		const TSharedPtr<SWidget> Area = WeakArea.Pin();
-		return Reveal->Update(Area && Area->IsHovered());
+		return IsNodeSelected(Self->Pin(), WeakNode.Get());
 	};
 	const TSharedRef<SWidget> Column = MakeFlagToggleColumn(Context, Entry, Flags, IsRevealed);
+	*Self = Column;
 
-	// As the jump's tag: placed at the node's right edge, then moved its own width (and the gap) to the right, so it
-	// hangs outside the node, its left GotoOutsideGap past the edge (in line with the jump's tag above it).
-	return SNew(SBox)
-		.RenderTransform_Lambda([Column]()
-		{
-			return TOptional<FSlateRenderTransform>(FSlateRenderTransform(FVector2f(Column->GetDesiredSize().X + GotoOutsideGap, 0.0f)));
-		})
-		[
-			Column
-		];
+	// As the jump's tag: hung outside the node, its left GotoOutsideGap past the pins' outer edge (in line with the
+	// jump's tag above it), growing rightwards (HangOutside).
+	return HangOutside(Column, 0.0f);
 }
 
 TSharedRef<SWidget> SBangoYapEntryRow::MakeGotoBadge(const FBangoNodeDecoratorContext& Context, int32 Entry)
@@ -1012,16 +1087,9 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeGotoBadge(const FBangoNodeDecoratorCo
 	// entry's goto anchor itself.
 	const TSharedRef<SWidget> Tag = Context.MakeEntryJumpTag(Entry);
 
-	// Placed at the right end of the entry's header, which is the node's right edge, then moved its own width (and the
-	// gap) to the right: it hangs outside the node, its left GotoOutsideGap past the edge, growing rightwards.
-	return SNew(SBox)
-		.RenderTransform_Lambda([Tag]()
-		{
-			return TOptional<FSlateRenderTransform>(FSlateRenderTransform(FVector2f(Tag->GetDesiredSize().X + GotoOutsideGap, 0.0f)));
-		})
-		[
-			Tag
-		];
+	// Hung outside the node just past the pin (the header's right end is the pin's outer edge), its left
+	// GotoOutsideGap from it, level with the header's middle, growing rightwards (HangOutside).
+	return HangOutside(Tag, 0.5f);
 }
 
 TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Context, int32 Entry)
@@ -1244,37 +1312,39 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 	const bool bEntryDisabled = Context.EntryDisabled.IsValidIndex(Entry) && Context.EntryDisabled[Entry];
 
 	// The header: slot, condition, ID, jump and flags (BangoScripts' drag row puts the entry's controls on it, outside
-	// the node: its disable toggle and grab handle). An entry that isn't one line (a compile error: it's drawn as
-	// nodes) keeps its pin, at the right end, wired to them.
+	// the node: its disable toggle and grab handle), then the entry's pin at the right end, its circle on the node's
+	// right edge, level with the condition row.
+	// - An entry drawn in its row (one line): its jump pin (v0.208). Wired to a node, the entry jumps there (`-> _001`,
+	//   the node's label, or a new automatic badge), drawn as a wire; Alt+click takes it off.
+	// - An entry that isn't one line (a compile error: it's drawn as nodes): its pin, wired to them.
 	TSharedRef<SWidget> Pin = SNullWidget::NullWidget;
-	if (!bInRow && Context.MakePinWidget)
+	if (Context.MakePinWidget)
 	{
 		Pin = Context.MakePinWidget(Bango::NodePins::Entry(Entry));
 	}
-	const TSharedRef<SWidget> Header = SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot()
-		.FillWidth(1.0f)
-		.Padding(Bango::NodePins::EdgeInset + 9, 0, bInRow ? Bango::NodePins::EdgeInset : 4.0f, 0)
+	const TSharedRef<SWidget> Header = SNew(SOverlay)
+		+ SOverlay::Slot()
 		[
-			SNew(SOverlay)
-			+ SOverlay::Slot()
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot()
+			.FillWidth(1.0f)
+			.Padding(Bango::NodePins::EdgeInset + 9, 0, 4.0f, 0)
 			[
 				Make(Context, Entry)
 			]
-			// The entry's jump, hanging outside the node's right edge (this slot's right end, for an entry drawn in its
-			// row), level with the condition row's middle.
-			+ SOverlay::Slot()
-			.HAlign(HAlign_Right)
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
 			.VAlign(VAlign_Center)
 			[
-				bInRow ? MakeGotoBadge(Context, Entry) : SNullWidget::NullWidget
+				Pin
 			]
 		]
-		+ SHorizontalBox::Slot()
-		.AutoWidth()
-		.VAlign(VAlign_Center)
+		// The entry's jump tag, hanging outside the node past the pin (the header's right end is the pin's outer
+		// edge), level with the condition row's middle. A jump to an automatic label is drawn as a wire from the pin,
+		// and BangoScripts shows its tag only while the node is selected (to rename it).
+		+ SOverlay::Slot()
 		[
-			Pin
+			bInRow ? MakeGotoBadge(Context, Entry) : SNullWidget::NullWidget
 		];
 
 	// Under it, its line (a Prompts' option, with its title), indented.
@@ -1285,7 +1355,7 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 			+ SOverlay::Slot()
 			[
 				SNew(SBox)
-				.Padding(FMargin(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 2.0f, Bango::NodePins::EdgeInset, 2.0f))
+				.Padding(FMargin(Bango::NodePins::EdgeInset + SBangoYapEntryStatements::StatementIndent, 4.0f, Bango::NodePins::EdgeInset, 2.0f))
 				.RenderOpacity(bEntryDisabled ? 0.4f : 1.0f)
 				[
 					SNew(SBangoYapEntryStatements, Context, Entry)
@@ -1293,13 +1363,13 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRow(const FBangoNodeDecoratorContext&
 			];
 		// The entry's flag toggles, hanging outside the node's right edge (this slot's right end), their top at the
 		// line's text box's top (the line's own top), in line with the jump's tag above them; off ones show while the
-		// pointer is over the line.
+		// node is selected.
 		Line->AddSlot()
-		.HAlign(HAlign_Right)
-		.VAlign(VAlign_Top)
-		.Padding(0, 2.0f, Bango::NodePins::EdgeInset, 0)
+		// No right padding: the line area's right end is the pins' outer edge (half a pin past the node's), where the
+		// jump's tag above starts too.
+		.Padding(0, 2.0f, 0, 0)
 		[
-			MakeFlagBadges(Context, Entry, Line)
+			MakeFlagBadges(Context, Entry)
 		];
 		Content = Line;
 	}

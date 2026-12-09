@@ -70,6 +70,7 @@ void SBangoYapTextEditor::Construct(const FArguments& InArgs)
 		SNew(SBox)
 		.MinDesiredHeight(60)
 		[
+			// Enter starts a new line (Ctrl+Enter applies): the line keeps its line breaks, written as \n in the script.
 			SAssignNew(TextBox, SMultiLineEditableTextBox)
 			.Text(FText::FromString(Text.Source))
 			.Font(FBangoYapEditorStyle::DialogueFont())
@@ -229,7 +230,12 @@ void SBangoYapTextEditor::Apply()
 	const FString NewID = IDBox->GetText().ToString().TrimStartAndEnd();
 	const bool bIDChanged = NewID != Text.Key;
 
-	const FString NewText = TextBox->GetText().ToString();
+	// The box joins its lines with the platform's line ending ("\r\n" on Windows). A line break is written into the
+	// script as \n (MakeStringLiteral escapes it, and the lexer reads it back), but a carriage return has no escape and
+	// would land in the file raw, so every line ending becomes \n.
+	FString NewText = TextBox->GetText().ToString();
+	NewText.ReplaceInline(TEXT("\r\n"), TEXT("\n"), ESearchCase::CaseSensitive);
+	NewText.ReplaceInline(TEXT("\r"), TEXT("\n"), ESearchCase::CaseSensitive);
 	if (bIDChanged || NewText != Text.Source || !Text.bLiteral)
 	{
 		Result.Text = MakeLiteral(Text, NewText, NewID);

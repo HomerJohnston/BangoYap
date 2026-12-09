@@ -4,7 +4,8 @@
 //   @speaker Say(Text, Mood, TimeMode, Padding, Interruptible, Advance, TitleText);       an entry's line (its text's
 //       key is the entry's ID), in a Speech's or Prompts' entries; or in an ordinary Speech block, or on its own
 //   Conversation(Name) { ... }                                      speech in it is the conversation's
-//   Prompts(Config) { 01 @Guy Say(TEXT("AAA002", "Who are you?")) -> who; ... }   the player picks one of its slots' lines
+//   Prompts(Mode, Config) { 01 @Guy Say(TEXT("AAA002", "Who are you?")) -> who; ... }   the player picks one of its slots' lines
+//   Prompts(DEFERRED) { ... } ... RunQueuedPrompts();             several blocks queue options; then one prompt shows them all
 //
 // Slot entries (Bango v0.156): an entry is one line, `<slot> Speaker Say(TEXT("KEY", ...)) [-> label] [if (...)] [<once>]`,
 // its ID its text's key (Bango request 19: no `ID:`, and an entry's text must have a key); each slot's candidate
@@ -1125,6 +1126,133 @@ namespace BangoYapPrivate
 		}
 	}
 
+	/** Prompts' Mode (its first argument): nil or 1 shows the options now; DEFERRED (2) queues them. */
+	enum class EPromptMode : int32
+	{
+		Now = 1,
+		Deferred = 2,
+	};
+
+	/** The unbroken run a deferred Prompts opens and RunQueuedPrompts closes (Bango v0.206): nothing may wait in between. */
+	static const FString PromptRun(TEXT("Yap.Prompt"));
+
+	/** A kept jump's or entry's value (a string) as a field, and back. */
+	static FString KeptValueToString(const FBangoValue& Value)
+	{
+		return (!Value.IsNil() && Value.GetType().Base == EBangoBaseType::String) ? Value.GetString() : FString();
+	}
+
+	/**
+	 * One queued option (a row of the instance's queue, UBangoYapSubsystem::GetPromptQueue): its slot's number as
+	 * written, its entry's kept jump and kept entry (empty: none), then its line. The queue's first row is the prompt's
+	 * own: [config, conversation ID, conversation name], from the first deferred Prompts.
+	 */
+	struct FQueuedOption
+	{
+		int32 SlotNumber = 0;
+		FString Jump;
+		FString KeptEntry;
+		FLineRecord Line;
+
+		FFields ToFields() const
+		{
+			FFields Fields = { ToField(SlotNumber), ToField(Jump), ToField(KeptEntry) };
+			Fields.Append(Line.ToFields());
+			return Fields;
+		}
+
+		void FromFields(const FFields& Fields)
+		{
+			SlotNumber = FieldInt(Fields, 0);
+			Jump = FieldString(Fields, 1);
+			KeptEntry = FieldString(Fields, 2);
+			FFields LineFields;
+			for (int32 Index = 3; Index < Fields.Num(); ++Index)
+			{
+				LineFields.Add(Fields[Index]);
+			}
+			Line.FromFields(LineFields);
+		}
+	};
+
+	/**
+	 * A deferred Prompts, as it opens: each slot's candidate (what the block would show now; a <fallback> only when
+	 * nothing else in this block is eligible) is queued for this instance, unless an earlier block already queued that
+	 * slot's number (the first queued wins). <showOnce> is used up now (it's about to be shown); <once> is kept, to be
+	 * used up if it's picked. Opens the "no waiting" run and ends: the block runs none of its entries.
+	 */
+	static EBangoCommandResult QueueDeferredPrompts(FBangoCommandCall& Call, const FPromptHeader& Header)
+	{
+		UBangoYapSubsystem* BangoYap = GetBangoYap(Call);
+		if (!BangoYap)
+		{
+			return Call.Fail(NoYapError);
+		}
+
+		TArray<FFields>& Queue = BangoYap->GetPromptQueue(Call.InstanceId);
+		if (Queue.Num() == 0)
+		{
+			Queue.Add({ ToField(Header.ConfigName), ToField(Header.ConversationID), ToField(Header.ConversationName) });
+		}
+		else if (FieldString(Queue[0], 1) != Header.ConversationID)
+		{
+			return Call.Fail(TEXT("Prompts(DEFERRED): options are already queued in another Conversation. Call RunQueuedPrompts() in the conversation that queued them first."));
+		}
+
+		TSet<int32> Taken;
+		for (int32 Row = 1; Row < Queue.Num(); ++Row)
+		{
+			Taken.Add(FieldInt(Queue[Row], 0));
+		}
+
+		TArray<FFields> Added;
+		for (int32 Slot = 0; Slot < Call.GetSlotCount(); ++Slot)
+		{
+			const int32 Entry = Call.GetSlotCandidate(Slot);
+			const int32 Number = Call.GetSlotNumber(Slot);
+			if (Entry == INDEX_NONE || Taken.Contains(Number))
+			{
+				continue;
+			}
+
+			// The entry's line as its Say would get it: a copy of this call with its target and arguments.
+			FBangoCommandCall LineCall = Call;
+			const FBangoValue* Target = Call.GetEntryTarget(Entry);
+			LineCall.bHasTarget = Target != nullptr;
+			LineCall.Target = Target ? *Target : FBangoValue();
+			LineCall.Args = Call.GetEntryArgs(Entry);
+
+			FQueuedOption Option;
+			FString Error;
+			if (!ReadLine(LineCall, Option.Line, Error))
+			{
+				return Call.Fail(FString::Printf(TEXT("Prompts(DEFERRED), entry %s: %s"), *Call.GetEntryKey(Entry), *Error));
+			}
+			Option.SlotNumber = Number;
+			Option.Line.ConfigName = Header.ConfigName;
+			Option.Line.ConversationID = Header.ConversationID;
+			Option.Line.ConversationName = Header.ConversationName;
+			if (const TOptional<FBangoKeptJump> Jump = Call.GetEntryJump(Entry))
+			{
+				Option.Jump = KeptValueToString(Jump->ToValue());
+			}
+			if (Call.IsEntryOnce(Entry))
+			{
+				Option.KeptEntry = KeptValueToString(Call.KeepEntry(Entry).ToValue());
+			}
+			UseUpIfShowOnce(Call, Entry);
+
+			Added.Add(Option.ToFields());
+			Taken.Add(Number);
+		}
+
+		// Looked up again: nothing above touches the map, but a reference into it is kept no longer than needed.
+		BangoYap->GetPromptQueue(Call.InstanceId).Append(Added);
+		Call.OpenUnbrokenRun(PromptRun);
+		*Call.BlockState = RowsToValue({ Header.ToFields() });
+		return EBangoCommandResult::Done;
+	}
+
 	/** Whether an entry of a Prompts is one of its options now: its slot's candidate. */
 	static bool IsShownOption(const FBangoCommandCall& Call, int32 Entry)
 	{
@@ -1252,22 +1380,32 @@ namespace BangoYapPrivate
 		FBangoCommand Command;
 		Command.Signature = FBangoCommandSignature::Make(TEXT("Prompts"))
 			.Optional()
+			.Param(TEXT("Mode"), FBangoType::Int(), TEXT("nil (or 1): show the options now and wait for the pick; DEFERRED: queue them for RunQueuedPrompts()")).MayBeNil()
 			.Param(TEXT("Config"), FBangoType::String(), TEXT("The speech config's name; nil: the project's default")).MayBeNil()
 			.Block()
 			.Entries()
 			.EntriesHold(TEXT("Say"))
 			.ReadsEntryArgs()
+			// Deferred prompts (Bango v0.206): queued options can't wait to be shown, and their jumps are taken later,
+			// by RunQueuedPrompts (so the graph places their sections in the command block around the Prompts).
+			.OpensUnbrokenRun(PromptRun)
+			.EntryJumpsKeptWhen(TEXT("Mode"), TEXT("DEFERRED"))
 			// Prompts' own entry flag (BangoScripts v0.171): used up when it's shown, which only Prompts knows.
 			.EntryFlag(ShowOnceFlag, INVTEXT("Show once"), INVTEXT("<showOnce>: used up when it's shown as an option (from the prompt's next opening), or picked."),
 				FName(TEXT("BangoYapEditorStyle")), FName(TEXT("BangoYap.Flag.ShowOnce")), { FString(TEXT("once")) })
 			.InCategory(Category)
-			.Describe(TEXT("Shows the player one option per slot (its candidate: its first eligible entry, a Say line), and waits for their pick: its speaker says it, then its -> jumps (without one, the script goes on after the block). Watched while the player chooses: a slot's options come, go and step in as conditions change. Must be in a conversation. With no option, does nothing. <once> uses an option up when it's picked, <showOnce> when it's shown, <fallback> offers it only when nothing else is (\"Well, goodbye.\")."));
+			.Describe(TEXT("Shows the player one option per slot (its candidate: its first eligible entry, a Say line), and waits for their pick: its speaker says it, then its -> jumps (without one, the script goes on after the block). Watched while the player chooses: a slot's options come, go and step in as conditions change. Must be in a conversation. With no option, does nothing. <once> uses an option up when it's picked, <showOnce> when it's shown, <fallback> offers it only when nothing else is (\"Well, goodbye.\"). Prompts(DEFERRED) { ... } shows nothing: it queues each slot's option, for RunQueuedPrompts() to show with every other queued one."));
 
 		Command.Start = [](FBangoCommandCall& Call)
 		{
 			FPromptHeader Header;
 			FString Error;
-			Header.ConfigName = ReadString(Call, 0);
+			int32 Mode = 0;
+			if (!ReadSetting(Call, 0, (int32)EPromptMode::Deferred, TEXT("Mode"), Mode, Error))
+			{
+				return Call.Fail(Error);
+			}
+			Header.ConfigName = ReadString(Call, 1);
 			if (!CheckConfigExists(Call, Header.ConfigName, Error))
 			{
 				return Call.Fail(Error);
@@ -1277,6 +1415,11 @@ namespace BangoYapPrivate
 			if (Header.ConversationID.IsEmpty())
 			{
 				return Call.Fail(TEXT("Prompts must be in a Conversation block."));
+			}
+
+			if (Mode == (int32)EPromptMode::Deferred)
+			{
+				return QueueDeferredPrompts(Call, Header);
 			}
 
 			// No option at all: nothing to show (the block closes).
@@ -1329,6 +1472,235 @@ namespace BangoYapPrivate
 			if (Yap && Header.Phase == 1)
 			{
 				Yap->CancelPrompt(FYapPromptHandle::FromString(Header.PromptHandle));
+			}
+			return EBangoCommandResult::Done;
+		};
+
+		// The script ended (or failed) with options queued and no RunQueuedPrompts: drop them.
+		Command.UnbrokenRunEnded = [](FBangoCommandCall& Call)
+		{
+			if (UBangoYapSubsystem* BangoYap = GetBangoYap(Call))
+			{
+				BangoYap->DropPromptQueue(Call.InstanceId);
+			}
+			return EBangoCommandResult::Done;
+		};
+
+		Register(Command);
+	}
+
+	// ============================================================================================
+	// RunQueuedPrompts();
+
+	/** Whether the speech config makes a picked option advance at once (as a Prompts' pick does, in Say). */
+	static bool PromptAdvancesImmediately(UYapSubsystem* Yap, const FString& ConfigName)
+	{
+		FString Error;
+		const UYapSpeechConfig* Config = Yap ? Yap->FindSpeechConfig(ConfigName.IsEmpty() ? NAME_None : FName(*ConfigName), Error) : nullptr;
+		return Config && Config->bPromptAdvancesImmediately;
+	}
+
+	/** RunQueuedPrompts' own state (LatentState[0]); [1] is the queue it took, [2] the picked line while it's said. */
+	struct FRunQueuedState
+	{
+		FString PromptHandle;
+		/** 0: not shown yet. 1: waiting for the player. 2: the picked option is said. */
+		int32 Phase = 0;
+		/** The picked option: its index in the queue's options (row Chosen + 1). */
+		int32 Chosen = INDEX_NONE;
+
+		FFields ToFields() const { return { ToField(PromptHandle), ToField(Phase), ToField(Chosen) }; }
+
+		void FromFields(const FFields& Fields)
+		{
+			PromptHandle = FieldString(Fields, 0);
+			Phase = FieldInt(Fields, 1);
+			Chosen = FieldInt(Fields, 2);
+		}
+	};
+
+	/**
+	 * Shows the queued options as one prompt (again, after a load) and waits for the pick; then its speaker says it,
+	 * then the picked option's <once> is used up and its kept `->` taken (none: the script goes on). Saved as it goes.
+	 */
+	static EBangoCommandResult DriveQueuedPrompts(FBangoCommandCall& Call)
+	{
+		UYapSubsystem* Yap = GetYap(Call);
+		UBangoYapSubsystem* BangoYap = GetBangoYap(Call);
+		if (!Yap || !BangoYap)
+		{
+			return Call.Fail(NoYapError);
+		}
+
+		FFields StateFields;
+		TArray<FFields> Queue;
+		if (Call.LatentState.Num() < 2 || !ValueToFields(Call.LatentState[0], StateFields) || !ValueToRows(Call.LatentState[1], Queue) || Queue.Num() < 2)
+		{
+			return Call.Fail(TEXT("RunQueuedPrompts' saved state is missing."));
+		}
+		FRunQueuedState State;
+		State.FromFields(StateFields);
+		const auto Save = [&Call, &State]() { Call.LatentState[0] = FieldsToValue(State.ToFields()); };
+
+		const FString ConfigName = FieldString(Queue[0], 0);
+		FString Error;
+
+		if (State.Phase < 2)
+		{
+			FYapPromptHandle Prompt = FYapPromptHandle::FromString(State.PromptHandle);
+			int32 Chosen = INDEX_NONE;
+			const bool bShowing = Prompt.IsValid() && Yap->GetPromptChoice(Prompt, Chosen);
+
+			if (!bShowing)
+			{
+				FYapPromptRequest Request;
+				Request.Config = Yap->FindSpeechConfig(ConfigName.IsEmpty() ? NAME_None : FName(*ConfigName), Error);
+				if (!Request.Config)
+				{
+					return Call.Fail(Error);
+				}
+				const FString ConversationName = FieldString(Queue[0], 2);
+				Request.Conversation = BangoYap->EnsureConversation(FieldString(Queue[0], 1), ConversationName.IsEmpty() ? NAME_None : FName(*ConversationName));
+				if (Yap->GetConversationState(Request.Conversation) != EYapConversationState::Open)
+				{
+					return EBangoCommandResult::Pending;
+				}
+
+				for (int32 Row = 1; Row < Queue.Num(); ++Row)
+				{
+					FQueuedOption Option;
+					Option.FromFields(Queue[Row]);
+					FYapLineRequest& EntryRequest = Request.Entries.AddDefaulted_GetRef();
+					bool bWaiting = false;
+					if (!BuildRequest(Call, Option.Line, EntryRequest, bWaiting, Error))
+					{
+						return Call.Fail(FString::Printf(TEXT("RunQueuedPrompts, option %s: %s"), *Option.Line.LineID, *Error));
+					}
+				}
+
+				if (!Yap->StartPrompt(Request, Prompt, Error))
+				{
+					return Call.Fail(Error);
+				}
+				State.PromptHandle = Prompt.ToString();
+				State.Phase = 1;
+				Yap->GetPromptChoice(Prompt, Chosen);
+			}
+
+			if (Chosen == INDEX_NONE || !Queue.IsValidIndex(Chosen + 1))
+			{
+				Save();
+				return EBangoCommandResult::Pending;
+			}
+
+			// Picked: said with the prompt's config, in its conversation; it advances at once if the config says so.
+			Yap->ReleasePrompt(Prompt);
+			State.PromptHandle.Reset();
+			State.Phase = 2;
+			State.Chosen = Chosen;
+
+			FQueuedOption Option;
+			Option.FromFields(Queue[Chosen + 1]);
+			FLineRecord Line = Option.Line;
+			Line.ConfigName = ConfigName;
+			Line.SpeechHandle.Reset();
+			Line.Elapsed = 0.0f;
+			if (PromptAdvancesImmediately(Yap, ConfigName))
+			{
+				Line.Advance = 1;
+			}
+			Call.LatentState.SetNum(3);
+			Call.LatentState[2] = FieldsToValue(Line.ToFields());
+		}
+
+		FFields LineFields;
+		if (Call.LatentState.Num() < 3 || !ValueToFields(Call.LatentState[2], LineFields) || !Queue.IsValidIndex(State.Chosen + 1))
+		{
+			return Call.Fail(TEXT("RunQueuedPrompts' saved state is missing the picked line."));
+		}
+		FLineRecord Line;
+		Line.FromFields(LineFields);
+		const EBangoCommandResult Result = DriveLine(Call, Line);
+		Call.LatentState[2] = FieldsToValue(Line.ToFields());
+		Save();
+		if (Result != EBangoCommandResult::Done)
+		{
+			return Result;
+		}
+
+		// Said: use it up if it's <once>, then its `->` (none: carry on after RunQueuedPrompts).
+		FQueuedOption Option;
+		Option.FromFields(Queue[State.Chosen + 1]);
+		FBangoKeptEntry Kept;
+		if (!Option.KeptEntry.IsEmpty() && FBangoKeptEntry::FromValue(FBangoValue::MakeString(Option.KeptEntry), Kept))
+		{
+			Call.UseUpKeptEntry(Kept);
+		}
+		FBangoKeptJump Jump;
+		if (!Option.Jump.IsEmpty() && FBangoKeptJump::FromValue(FBangoValue::MakeString(Option.Jump), Jump))
+		{
+			Call.TakeJump(Jump);
+		}
+		return EBangoCommandResult::Done;
+	}
+
+	static void RegisterRunQueuedPrompts()
+	{
+		FBangoCommand Command;
+		Command.Signature = FBangoCommandSignature::Make(TEXT("RunQueuedPrompts"))
+			.ClosesUnbrokenRun(PromptRun)
+			.InCategory(Category)
+			.Describe(TEXT("Shows every option queued by Prompts(DEFERRED) blocks since the last one (each slot's first), as one prompt, and waits for the pick: its speaker says it, then its -> jumps (without one, the script goes on). Nothing may wait between a deferred Prompts and this. With nothing queued, does nothing."));
+
+		Command.Start = [](FBangoCommandCall& Call)
+		{
+			UBangoYapSubsystem* BangoYap = GetBangoYap(Call);
+			if (!BangoYap)
+			{
+				return Call.Fail(NoYapError);
+			}
+
+			TArray<FFields> Queue = BangoYap->TakePromptQueue(Call.InstanceId);
+			if (Queue.Num() < 2)
+			{
+				return EBangoCommandResult::Done; // nothing queued
+			}
+
+			// Shown in slot order, whichever block queued them.
+			TArray<FFields> Options(Queue.GetData() + 1, Queue.Num() - 1);
+			Options.StableSort([](const FFields& A, const FFields& B) { return FieldInt(A, 0) < FieldInt(B, 0); });
+			TArray<FFields> Sorted = { Queue[0] };
+			Sorted.Append(Options);
+
+			Call.LatentState = { FieldsToValue(FRunQueuedState().ToFields()), RowsToValue(Sorted) };
+			return DriveQueuedPrompts(Call);
+		};
+
+		Command.Poll = [](FBangoCommandCall& Call)
+		{
+			return DriveQueuedPrompts(Call);
+		};
+
+		Command.Abandoned = [](FBangoCommandCall& Call)
+		{
+			FFields StateFields;
+			if (Call.LatentState.Num() < 1 || !ValueToFields(Call.LatentState[0], StateFields))
+			{
+				return EBangoCommandResult::Done;
+			}
+			FRunQueuedState State;
+			State.FromFields(StateFields);
+			UYapSubsystem* Yap = GetYap(Call);
+			if (Yap && State.Phase == 1)
+			{
+				Yap->CancelPrompt(FYapPromptHandle::FromString(State.PromptHandle));
+			}
+			FFields LineFields;
+			if (State.Phase == 2 && Call.LatentState.Num() > 2 && ValueToFields(Call.LatentState[2], LineFields))
+			{
+				FLineRecord Line;
+				Line.FromFields(LineFields);
+				CancelLine(Call, Line);
 			}
 			return EBangoCommandResult::Done;
 		};
@@ -1464,5 +1836,6 @@ void BangoYap::RegisterCommands()
 	RegisterSay();
 	RegisterConversation();
 	RegisterPrompts();
+	RegisterRunQueuedPrompts();
 	RegisterSpeechFocus();
 }

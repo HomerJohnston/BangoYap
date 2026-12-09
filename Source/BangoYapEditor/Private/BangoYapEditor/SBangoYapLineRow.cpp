@@ -316,7 +316,7 @@ void SBangoYapLineRow::Construct(const FArguments& InArgs)
 				]
 				+ SHorizontalBox::Slot()
 				.FillWidth(1.0f)
-				.Padding(4, 0, 0, 0)
+				.Padding(4, 0, 9, 0)
 				[
 					SNew(SBox)
 					.HeightOverride(RowHeight)

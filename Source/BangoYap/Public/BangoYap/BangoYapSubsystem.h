@@ -41,6 +41,18 @@ public:
 	/** The block is done with its conversation. */
 	void ForgetConversation(const FString& ConversationID);
 
+	/**
+	 * Deferred prompts (`Prompts(DEFERRED) { ... }`, then `RunQueuedPrompts()`): the options queued by a script
+	 * instance, as rows of fields (BangoYapCommands.cpp keeps their layout). Never saved: Bango's unbroken run
+	 * "Yap.Prompt" keeps the script from waiting (so from being saved) while a queue is here, and RunQueuedPrompts
+	 * takes it into its own call state before it waits.
+	 */
+	TArray<TArray<FText>>& GetPromptQueue(int64 InstanceId) { return PromptQueues.FindOrAdd(InstanceId); }
+	/** The instance's queue, taken out (empty if it has none). */
+	TArray<TArray<FText>> TakePromptQueue(int64 InstanceId);
+	/** Drops the instance's queue (its script ended with the run open). */
+	void DropPromptQueue(int64 InstanceId) { PromptQueues.Remove(InstanceId); }
+
 	/** Sets who the character (an entity name) is talking to (None: no one). False if there's no character, or it's themselves. */
 	UFUNCTION(BlueprintCallable, Category = "Yap")
 	bool SetSpeechFocus(FName Character, FName Focus);
@@ -69,4 +81,6 @@ private:
 	void ClearSpeechFocus();
 
 	TMap<FString, FYapConversationHandle> Conversations;
+
+	TMap<int64, TArray<TArray<FText>>> PromptQueues;
 };

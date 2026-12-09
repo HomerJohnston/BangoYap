@@ -53,6 +53,13 @@ void UBangoYapSubsystem::ForgetConversation(const FString& ConversationID)
 	Conversations.Remove(ConversationID);
 }
 
+TArray<TArray<FText>> UBangoYapSubsystem::TakePromptQueue(int64 InstanceId)
+{
+	TArray<TArray<FText>> Queue;
+	PromptQueues.RemoveAndCopyValue(InstanceId, Queue);
+	return Queue;
+}
+
 bool UBangoYapSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
 {
 	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;

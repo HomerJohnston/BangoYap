@@ -142,6 +142,17 @@ void BangoYap::RegisterDefines()
 	AddRows(Settings->Interruption, TEXT("Yap: Interruption"), Rows);
 	AddRows(Settings->Advancing, TEXT("Yap: Advancing"), Rows);
 
+	// Prompts' mode. Not renameable: the graph places a deferred Prompts' labelled sections by finding DEFERRED
+	// written in the call (FBangoCommandSignature::EntryJumpsKeptWhen), so the name is fixed.
+	{
+		Bango::FBangoDefineText& Row = Rows.AddDefaulted_GetRef();
+		Row.Name = TEXT("DEFERRED");
+		Row.TypeName = TEXT("int");
+		Row.ValueText = TEXT("2");
+		Row.Category = TEXT("Yap: Prompts");
+		Row.Description = TEXT("Prompts mode: queue the options (each slot's first) instead of showing them; RunQueuedPrompts() shows everything queued. Nothing may wait in between.");
+	}
+
 	TArray<FString> Errors;
 	Bango::RegisterDefines(Owner, Rows, &Errors);
 

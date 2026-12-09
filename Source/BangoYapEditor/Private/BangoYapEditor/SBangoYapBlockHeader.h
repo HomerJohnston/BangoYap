@@ -22,6 +22,11 @@ struct FBangoYapBlockData
 	EBangoYapBlockKind Kind = EBangoYapBlockKind::Speech;
 	bool bDisabled = false;
 
+	/** Prompts: written as Prompts(DEFERRED): it queues its options for RunQueuedPrompts(). */
+	bool bDeferred = false;
+	/** Prompts: its Mode is something the header can't show (a variable, an expression). */
+	bool bModeExpression = false;
+
 	/** Speech: RunMode, Interruptible, Advance. */
 	BangoYapEditor::FSettingValue RunMode;
 	BangoYapEditor::FSettingValue Interruptible;
@@ -197,12 +202,18 @@ public:
 	 * as BangoScripts' once badge on a call's node: a small dark badge with the flag's icon, bright when on, dim when
 	 * off; click to turn it on or off. To put at the right end of its line, its top at the line's: they hang outside the
 	 * node's right edge (GotoOutsideGap past it), in line with the jump's tag. One that's on always shows; one that's
-	 * off only while the pointer is over HoverArea (the entry's line), and a moment after.
+	 * off only while the node is selected.
 	 */
-	static TSharedRef<SWidget> MakeFlagBadges(const struct FBangoNodeDecoratorContext& Context, int32 Entry, const TSharedPtr<SWidget>& HoverArea);
+	static TSharedRef<SWidget> MakeFlagBadges(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
+
+	/**
+	 * Content, hung outside the right end of the area it's put in (fill the slot with it): its left edge GotoOutsideGap
+	 * past that end, growing rightwards; vertically at the area's top (VerticalAnchor 0) or middle (0.5).
+	 */
+	static TSharedRef<SWidget> HangOutside(const TSharedRef<SWidget>& Content, float VerticalAnchor);
 
 	/** How far outside the node's right edge the jump's badge starts. */
-	static constexpr float GotoOutsideGap = 2.0f;
+	static constexpr float GotoOutsideGap = 3.0f;
 
 	/** What's shown under the pointer while entry Entry is dragged: its header (the condition as text) and its line. */
 	static TFunction<TSharedRef<SWidget>()> MakeDragVisual(const struct FBangoNodeDecoratorContext& Context, int32 Entry);
