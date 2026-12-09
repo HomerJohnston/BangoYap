@@ -31,6 +31,7 @@
 
 #include "Bango.h"
 #include "BangoCommand.h"
+#include "BangoGlobalsSubsystem.h"
 #include "BangoLog.h"
 #include "BangoText.h"
 #include "BangoTypes.h"
@@ -494,6 +495,48 @@ namespace BangoYapPrivate
 		return true;
 	}
 
+	// ---- Lines said (Said, SaidCount) ----
+	//
+	// How many times each line (by its key, its line ID) has been said this playthrough: a persistent int in Bango's
+	// global store, under a name no script can write. So it's saved and loaded with the persistent globals, kept across
+	// levels, and cleared by Reset Bango State, with no save code of BangoYap's own.
+
+	static FString SaidKey(const FString& LineID)
+	{
+		return TEXT("%yap.said ") + LineID;
+	}
+
+	static FBangoGlobalStore* GetGlobalStore(const FBangoCommandCall& Call)
+	{
+		UBangoGlobalsSubsystem* Globals = Call.WorldContext ? UBangoGlobalsSubsystem::Get(Call.WorldContext) : nullptr;
+		return Globals ? &Globals->GetStore() : nullptr;
+	}
+
+	static int32 GetSaidCount(const FBangoCommandCall& Call, const FString& LineID)
+	{
+		const FBangoGlobalStore* Store = GetGlobalStore(Call);
+		const FBangoValue* Value = Store && !LineID.IsEmpty() ? Store->Find(SaidKey(LineID)) : nullptr;
+		return (Value && !Value->IsNil() && Value->GetType().Base == EBangoBaseType::Int) ? Value->GetInt() : 0;
+	}
+
+	/** A line started: count it (a line with no key can't be). */
+	static void NoteSaid(const FBangoCommandCall& Call, const FString& LineID)
+	{
+		FBangoGlobalStore* Store = GetGlobalStore(Call);
+		if (!Store || LineID.IsEmpty())
+		{
+			return;
+		}
+		const FString Key = SaidKey(LineID);
+		Store->DeclarePersistentLocal(Key, FBangoType::Int());
+		const int32 Count = GetSaidCount(Call, LineID);
+		FString Error;
+		if (!Store->Set(Key, FBangoValue::MakeInt(Count + 1), Error))
+		{
+			UE_LOG(LogBangoYap, Warning, TEXT("Couldn't count line %s as said: %s"), *LineID, *Error);
+		}
+	}
+
 	/**
 	 * Plays a line to where what follows it may start: starts it in YapBase (or again, from how far it had played, if
 	 * YapBase doesn't have it: after a load), then waits. Line is updated (its handle and how far it's played) for
@@ -526,6 +569,12 @@ namespace BangoYapPrivate
 			if (!Yap->RunLine(Request, Speech, Error))
 			{
 				return Call.Fail(Error);
+			}
+			// Said once it starts (skipped or interrupted still counts). Not again when a loaded save starts it again:
+			// it had a handle then.
+			if (Line.SpeechHandle.IsEmpty())
+			{
+				NoteSaid(Call, Line.LineID);
 			}
 			Line.SpeechHandle = Speech.ToString();
 			State = Yap->GetLineState(Speech);
@@ -1826,6 +1875,38 @@ namespace BangoYapPrivate
 			Register(Command);
 		}
 	}
+	// ============================================================================================
+	// Said("GJU356") -> bool, SaidCount("GJU356") -> int
+
+	static void RegisterSaid()
+	{
+		for (const bool bCount : { false, true })
+		{
+			FBangoCommand Command;
+			Command.Signature = FBangoCommandSignature::Make(bCount ? TEXT("SaidCount") : TEXT("Said"))
+				.Param(TEXT("ID"), FBangoType::String(), TEXT("The line's ID: its text's key (TEXT(\"GJU356\", ...))"))
+				.Returns(bCount ? FBangoType::Int() : FBangoType::Bool())
+				.InCategory(Category)
+				.Describe(bCount
+					? TEXT("How many times the line with this ID has been said this playthrough (counted as it starts; a prompt option only when it's picked). Saved with the game; cleared by Reset Bango State.")
+					: TEXT("Whether the line with this ID has been said this playthrough (counted as it starts, so a skipped line counts; a prompt option only when it's picked). Saved with the game; cleared by Reset Bango State."));
+			// Not Pure: the answer changes as lines are said, so a condition or waitUntil calling it is checked each frame.
+
+			Command.Start = [bCount](FBangoCommandCall& Call)
+			{
+				const FString ID = ReadString(Call, 0);
+				if (ID.IsEmpty())
+				{
+					return Call.Fail(TEXT("Said needs a line's ID (its text's key)."));
+				}
+				const int32 Count = GetSaidCount(Call, ID);
+				Call.Result = bCount ? FBangoValue::MakeInt(Count) : FBangoValue::MakeBool(Count > 0);
+				return EBangoCommandResult::Done;
+			};
+
+			Register(Command);
+		}
+	}
 }
 
 void BangoYap::RegisterCommands()
@@ -1838,4 +1919,5 @@ void BangoYap::RegisterCommands()
 	RegisterPrompts();
 	RegisterRunQueuedPrompts();
 	RegisterSpeechFocus();
+	RegisterSaid();
 }

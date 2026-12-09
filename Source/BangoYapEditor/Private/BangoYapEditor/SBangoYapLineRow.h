@@ -38,6 +38,11 @@ struct FBangoYapLineData
 	bool bDisabled = false;
 	/** Whether the row draws the progression toggles over its text (an entry's line: no, its entry's header has them). */
 	bool bShowsProgression = true;
+	/** An alternate entry's line (the same slot as the entry above): its text and title boxes are darker. */
+	bool bAlternate = false;
+
+	/** The text and title boxes' background: darker for an alternate. */
+	FLinearColor GetBoxColor() const;
 
 	/** The node's layout and the target's text as written, for writing fields back. */
 	FBangoNodeLayout Layout;

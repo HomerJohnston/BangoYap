@@ -78,6 +78,10 @@ namespace BangoYapColor
 	inline const FLinearColor Gray(0.2f, 0.2f, 0.2f, 1.0f);
 	inline const FLinearColor DarkGray(0.03f, 0.03f, 0.03f, 1.0f);
 	inline const FLinearColor DarkGray_SemiGlass(0.03f, 0.03f, 0.03f, 0.45f);
+	/** How bright a slot's alternate entries' backgrounds are (the condition bar, the line's text and title boxes), against the first entry's. */
+	constexpr float AlternateBrightness = 0.5f;
+	/** DarkGray_SemiGlass for an alternate entry (the same slot as the entry above): AlternateBrightness as bright. */
+	inline const FLinearColor DarkGray_SemiGlass_Alternate(0.03f * AlternateBrightness, 0.03f * AlternateBrightness, 0.03f * AlternateBrightness, 0.45f);
 	inline const FLinearColor DarkGray_Glass(0.03f, 0.03f, 0.03f, 0.2f);
 	inline const FLinearColor YellowGray(0.5f, 0.45f, 0.25f, 1.0f);
 	inline const FLinearColor LightYellow(0.9f, 0.85f, 0.25f, 1.0f);

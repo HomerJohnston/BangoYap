@@ -37,6 +37,11 @@ using namespace BangoYapEditor;
 
 // ================================================================================================ Data
 
+FLinearColor FBangoYapLineData::GetBoxColor() const
+{
+	return bAlternate ? BangoYapColor::DarkGray_SemiGlass_Alternate : BangoYapColor::DarkGray_SemiGlass;
+}
+
 FBangoYapLineData FBangoYapLineData::FromContext(const FBangoNodeDecoratorContext& Context, bool bPromptOption)
 {
 	FBangoYapLineData Data;
@@ -331,7 +336,7 @@ void SBangoYapLineRow::Construct(const FArguments& InArgs)
 							// As Yap's low detail: the text box without its text.
 							return SNew(SBorder)
 								.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite))
-								.BorderBackgroundColor(Problems.Num() > 0 ? BangoYapColor::Red.CopyWithNewOpacity(0.4f) : BangoYapColor::DarkGray_SemiGlass);
+								.BorderBackgroundColor(Problems.Num() > 0 ? BangoYapColor::Red.CopyWithNewOpacity(0.4f) : Data.GetBoxColor());
 						})
 					]
 				]
@@ -803,7 +808,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeDialogueText()
 		.BorderBackgroundColor_Lambda([this]()
 		{
 			// A little lighter while hovered, as a button would be.
-			return FSlateColor(TextCombo.IsValid() && TextCombo->IsHovered() ? BangoYapColor::Gray.CopyWithNewOpacity(0.6f) : BangoYapColor::DarkGray_SemiGlass);
+			return FSlateColor(TextCombo.IsValid() && TextCombo->IsHovered() ? BangoYapColor::Gray.CopyWithNewOpacity(0.6f) : Data.GetBoxColor());
 		})
 		.ToolTipText(this, &SBangoYapLineRow::GetDialogueToolTip)
 		.Padding(0)
@@ -846,7 +851,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTitleText()
 
 	return SNew(SBorder)
 		.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite))
-		.BorderBackgroundColor(BangoYapColor::DarkGray_SemiGlass)
+		.BorderBackgroundColor(Data.GetBoxColor())
 		.ToolTipText(LOCTEXT("TitleText_ToolTip", "Title text: what the player sees in the list of choices (without one, the line's text). Click to edit."))
 		.Padding(0)
 		[

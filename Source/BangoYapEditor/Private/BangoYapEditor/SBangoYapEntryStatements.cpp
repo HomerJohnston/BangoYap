@@ -68,6 +68,8 @@ TSharedRef<SWidget> SBangoYapEntryStatements::MakeLine(const FBangoNodeDecorator
 	FBangoYapLineData LineData = FBangoYapLineData::FromContext(Statement, bPrompt);
 	// Its progression toggles are on the entry's header (SBangoYapEntryRow).
 	LineData.bShowsProgression = false;
+	// An alternate (the same slot as the entry above) has darker boxes, as its entry's condition bar and slot badge.
+	LineData.bAlternate = Entry > 0 && Context.EntrySlots.IsValidIndex(Entry) && Context.EntrySlots[Entry - 1] == Context.EntrySlots[Entry];
 	const double FlashStart = FSlateApplication::Get().GetCurrentTime();
 
 	return SNew(SOverlay)

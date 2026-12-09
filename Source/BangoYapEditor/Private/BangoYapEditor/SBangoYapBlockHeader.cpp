@@ -1515,7 +1515,8 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 			[
 				SNew(SBorder)
 				.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
-				.BorderBackgroundColor(BangoYapColor::DarkGray_SemiGlass)
+				// An alternate's bar is darker, as its slot badge is fainter.
+				.BorderBackgroundColor(bContinues ? BangoYapColor::DarkGray_SemiGlass_Alternate : BangoYapColor::DarkGray_SemiGlass)
 				.Padding(FMargin(2, 2))
 				[
 					SNew(SHorizontalBox)
