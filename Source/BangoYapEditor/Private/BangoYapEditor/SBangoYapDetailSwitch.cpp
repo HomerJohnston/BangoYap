@@ -1,4 +1,5 @@
 #include "SBangoYapDetailSwitch.h"
+#include "BangoYapEditorSettings.h"
 
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/Layout/SBox.h"
@@ -8,6 +9,7 @@
 void SBangoYapDetailSwitch::Construct(const FArguments& InArgs)
 {
 	LowDetailZoom = InArgs._LowDetailZoom;
+	IsZoomedOut = InArgs._IsZoomedOut;
 	HighDetail = InArgs._HighDetail.Widget;
 	if (!HighDetail.IsValid())
 	{
@@ -37,7 +39,9 @@ void SBangoYapDetailSwitch::Tick(const FGeometry& AllottedGeometry, const double
 {
 	SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
 
-	const bool bWantLow = GetZoom(AllottedGeometry) < LowDetailZoom;
+	// Off in the editor settings: always the full content (for a drag picture's own-scale check too).
+	const bool bWantLow = UBangoYapEditorSettings::SimplifiesRowsWhenZoomedOut()
+		&& (IsZoomedOut ? IsZoomedOut() : GetZoom(AllottedGeometry) < LowDetailZoom);
 	if (bWantLow == bLowDetail)
 	{
 		if (!bLowDetail)
@@ -53,6 +57,13 @@ void SBangoYapDetailSwitch::Tick(const FGeometry& AllottedGeometry, const double
 	{
 		if (!LowDetail.IsValid())
 		{
+			// The default stand-in is an empty box the high-detail content's size: until that size is known (a row
+			// made while zoomed out), keep the high detail, so the node's size doesn't change.
+			if (!OnMakeLowDetail.IsBound() && LastHighDetailSize.IsZero())
+			{
+				bLowDetail = false;
+				return;
+			}
 			LowDetail = OnMakeLowDetail.IsBound()
 				? OnMakeLowDetail.Execute()
 				: StaticCastSharedRef<SWidget>(SNew(SBox).WidthOverride(LastHighDetailSize.X).HeightOverride(LastHighDetailSize.Y));

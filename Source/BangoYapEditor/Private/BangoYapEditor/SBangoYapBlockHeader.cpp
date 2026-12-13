@@ -9,6 +9,8 @@
 #include "SBangoEntryDragRow.h"
 #include "SBangoFlagToggle.h"
 #include "SBangoYapEntryStatements.h"
+#include "SBangoYapDetailSwitch.h"
+#include "BangoYapEditorSettings.h"
 #include "SBangoYapLineRow.h"
 #include "SBangoYapLineSettings.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
@@ -1061,9 +1063,11 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeFlagBadges(const FBangoNodeDecoratorC
 	// found from the badges' own widget (set once the column exists).
 	const TSharedRef<TWeakPtr<SWidget>> Self = MakeShared<TWeakPtr<SWidget>>();
 	TWeakObjectPtr<UEdGraphNode> WeakNode = Context.GraphNode;
-	TFunction<bool()> IsRevealed = [Self, WeakNode]()
+	// Zoomed out (Medium detail and further), the off ones stay hidden even when selected: they're only for editing.
+	TFunction<bool()> IsZoomedOut = UBangoYapEditorSettings::WrapIsZoomedOut(Context.IsZoomedOut);
+	TFunction<bool()> IsRevealed = [Self, WeakNode, IsZoomedOut]()
 	{
-		return IsNodeSelected(Self->Pin(), WeakNode.Get());
+		return !(IsZoomedOut && IsZoomedOut()) && IsNodeSelected(Self->Pin(), WeakNode.Get());
 	};
 	const TSharedRef<SWidget> Column = MakeFlagToggleColumn(Context, Entry, Flags, IsRevealed);
 	*Self = Column;
@@ -1085,7 +1089,18 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeGotoBadge(const FBangoNodeDecoratorCo
 	}
 	// BangoScripts' jump tag (v0.185), as a Then pin's: `→ label`, red while there's no such label, typed into, and the
 	// entry's goto anchor itself.
-	const TSharedRef<SWidget> Tag = Context.MakeEntryJumpTag(Entry);
+	const TSharedRef<SWidget> JumpTag = Context.MakeEntryJumpTag(Entry);
+	// An empty one (the faint pill, only for typing a label into) is left out when zoomed out; a filled one stays.
+	TFunction<bool()> IsZoomedOut = UBangoYapEditorSettings::WrapIsZoomedOut(Context.IsZoomedOut);
+	const bool bEmpty = Goto.IsEmpty();
+	const TSharedRef<SWidget> Tag = SNew(SBox)
+		.Visibility_Lambda([IsZoomedOut, bEmpty]()
+		{
+			return bEmpty && IsZoomedOut && IsZoomedOut() ? EVisibility::Hidden : EVisibility::SelfHitTestInvisible;
+		})
+		[
+			JumpTag
+		];
 
 	// Hung outside the node just past the pin (the header's right end is the pin's outer edge), its left
 	// GotoOutsideGap from it, level with the header's middle, growing rightwards (HangOutside).
@@ -1210,7 +1225,8 @@ TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Co
 		.bDisabled(Context.EntryDisabled.IsValidIndex(Entry) && Context.EntryDisabled[Entry])
 		.bHasDebug(Context.bHasEntryDebug)
 		.bDebugPassed(!Context.bHasEntryDebug || (Context.DebugEntryPassed.IsValidIndex(Entry) && Context.DebugEntryPassed[Entry]))
-		.bDebugRunning(Context.bHasEntryDebug && Context.DebugRunningEntry == Entry);
+		.bDebugRunning(Context.bHasEntryDebug && Context.DebugRunningEntry == Entry)
+		.IsZoomedOut(UBangoYapEditorSettings::WrapIsZoomedOut(Context.IsZoomedOut));
 }
 
 TFunction<TSharedRef<SWidget>()> SBangoYapEntryRow::MakeDragVisual(const FBangoNodeDecoratorContext& Context, int32 Entry)
@@ -1231,6 +1247,7 @@ TFunction<TSharedRef<SWidget>()> SBangoYapEntryRow::MakeDragVisual(const FBangoN
 	{
 		Line = FBangoYapLineData::FromContext(*Context.EntryStatements[Entry][0], bPrompt);
 		Line->SetFieldValue = nullptr;
+		Line->IsZoomedOut = nullptr;
 		Line->bShowsProgression = false;
 	}
 
@@ -1297,10 +1314,18 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeRowsArea(const FBangoNodeDecoratorCon
 		.HAlign(HAlign_Left)
 		.Padding(Bango::NodePins::EdgeInset + 4.0f, 2.0f, Bango::NodePins::EdgeInset, 4.0f)
 		[
-			MakeAddButton(bPrompt ? LOCTEXT("AddEntry_Prompt", "Option") : LOCTEXT("AddEntry", "Line"),
-				bPrompt ? LOCTEXT("AddEntryTip_Prompt", "Add an option in the next slot: a line with a new ID, shown while its condition holds.")
-					: LOCTEXT("AddEntryTip_Speech", "Add a line in the next slot, with a new ID."),
-				AddEntry)
+			// Only for editing: left out when zoomed out (Medium detail and further), its space kept.
+			SNew(SBox)
+			.Visibility_Lambda([IsZoomedOut = UBangoYapEditorSettings::WrapIsZoomedOut(Context.IsZoomedOut)]()
+			{
+				return IsZoomedOut && IsZoomedOut() ? EVisibility::Hidden : EVisibility::Visible;
+			})
+			[
+				MakeAddButton(bPrompt ? LOCTEXT("AddEntry_Prompt", "Option") : LOCTEXT("AddEntry", "Line"),
+					bPrompt ? LOCTEXT("AddEntryTip_Prompt", "Add an option in the next slot: a line with a new ID, shown while its condition holds.")
+						: LOCTEXT("AddEntryTip_Speech", "Add a line in the next slot, with a new ID."),
+					AddEntry)
+			]
 		];
 	}
 	return Rows;
@@ -1502,6 +1527,70 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 		BangoYapEntryRowPrivate::RegisterSlotBadge(GraphNode, Entry, SlotBox.ToSharedRef());
 	}
 
+	// Zoomed out (Medium detail and further, Bango v0.247), the parts that are only for editing are drawn plainly or
+	// left out, in the same space, so the node's size doesn't change with the zoom.
+	const TFunction<bool()> IsZoomedOut = InArgs._IsZoomedOut;
+	const bool bHasZoom = (bool)IsZoomedOut;
+	auto Plain = [&IsZoomedOut, bHasZoom](const TSharedRef<SWidget>& Full, TFunction<TSharedRef<SWidget>()> MakeLow = nullptr) -> TSharedRef<SWidget>
+	{
+		if (!bHasZoom)
+		{
+			return Full;
+		}
+		// With no plain form given, the switch's own stand-in: an empty box the full widget's size.
+		SBangoYapDetailSwitch::FOnMakeLowDetail OnMakeLow;
+		if (MakeLow)
+		{
+			OnMakeLow.BindLambda([MakeLow]() { return MakeLow(); });
+		}
+		return SNew(SBangoYapDetailSwitch)
+			.IsZoomedOut(IsZoomedOut)
+			.HighDetail()
+			[
+				Full
+			]
+			.OnMakeLowDetail(OnMakeLow);
+	};
+
+	// The slot number as plain text in its badge's colour.
+	const FText SlotText = FText::AsNumber(Slot);
+	const FLinearColor SlotTextColor = bContinues ? BangoYapColor::LightGray : BangoYapColor::White;
+	const TSharedRef<SWidget> PlainBadge = Plain(Badge, [SlotText, SlotTextColor, BadgeColor, bContinues]() -> TSharedRef<SWidget>
+	{
+		return SNew(SBox)
+			.MinDesiredWidth(20)
+			.HeightOverride(20)
+			[
+				SNew(SBorder)
+				.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
+				.BorderBackgroundColor(BadgeColor.CopyWithNewOpacity(bContinues ? 0.25f : 0.6f))
+				.HAlign(HAlign_Center)
+				.VAlign(VAlign_Center)
+				[
+					SNew(STextBlock)
+					.Text(SlotText)
+					.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
+					.ColorAndOpacity(SlotTextColor)
+				]
+			];
+	});
+
+	// The condition as written, whole (with its !( ), since the Skip if button isn't drawn), as plain text.
+	const FString ConditionText = InArgs._ConditionText;
+	const TSharedRef<SWidget> FullCondition = InArgs._ConditionWidget.IsValid() ? InArgs._ConditionWidget.ToSharedRef() : SNullWidget::NullWidget;
+	const TSharedRef<SWidget> PlainCondition = InArgs._ConditionWidget.IsValid()
+		? Plain(FullCondition, [ConditionText]() -> TSharedRef<SWidget>
+		{
+			return SNew(STextBlock)
+				.Text(FText::FromString(ConditionText))
+				.ColorAndOpacity(BangoYapColor::LightGray);
+		})
+		: FullCondition;
+
+	// The button (Say if / Skip if) and the progression toggles: left out, their space kept (an empty box their size).
+	const TSharedRef<SWidget> PlainSense = Plain(MakeSenseButton(InArgs._ConditionText, InArgs._SetCondition, bPrompt));
+	const TSharedRef<SWidget> PlainProgression = InArgs._ProgressionWidget.IsValid() ? Plain(InArgs._ProgressionWidget.ToSharedRef()) : SNullWidget::NullWidget;
+
 	const bool bDim = InArgs._bDisabled || (InArgs._bHasDebug && !InArgs._bDebugPassed);
 
 	ChildSlot
@@ -1525,7 +1614,7 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 					.VAlign(VAlign_Center)
 					.Padding(0, 0, 6, 0)
 					[
-						Badge
+						PlainBadge
 					]
 					// Say if / Skip if (Show if / Hide if), always: Skip if when the condition is wrapped whole in !( );
 					// clicking it puts the !( ) on or takes it off.
@@ -1534,13 +1623,13 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 					.VAlign(VAlign_Center)
 					.Padding(0, 0, 6, 0)
 					[
-						MakeSenseButton(InArgs._ConditionText, InArgs._SetCondition, bPrompt)
+						PlainSense
 					]
 					+ SHorizontalBox::Slot()
 					.FillWidth(1.0f)
 					.VAlign(VAlign_Center)
 					[
-						InArgs._ConditionWidget.IsValid() ? InArgs._ConditionWidget.ToSharedRef() : SNullWidget::NullWidget
+						PlainCondition
 					]
 					// Its line's progression toggles (interruptible, advance).
 					+ SHorizontalBox::Slot()
@@ -1548,7 +1637,7 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 					.VAlign(VAlign_Center)
 					.Padding(InArgs._ProgressionWidget.IsValid() ? 6.0f : 0.0f, 0, 0, 0)
 					[
-						InArgs._ProgressionWidget.IsValid() ? InArgs._ProgressionWidget.ToSharedRef() : SNullWidget::NullWidget
+						PlainProgression
 					]
 				]
 			]

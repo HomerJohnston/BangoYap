@@ -5,6 +5,7 @@
 #include "SBangoYapLineSettings.h"
 #include "SBangoYapTimeBar.h"
 #include "SBangoYapDetailSwitch.h"
+#include "BangoYapEditorSettings.h"
 #include "Sound/SoundBase.h"
 #include "HAL/PlatformTime.h"
 #include "BangoYap/BangoYapSettings.h"
@@ -57,6 +58,8 @@ FBangoYapLineData FBangoYapLineData::FromContext(const FBangoNodeDecoratorContex
 	Data.Layout = *Context.Layout;
 	const FBangoNodeLayout& Layout = Data.Layout;
 	Data.SetFieldValue = Context.SetFieldValue;
+	// Off in the editor settings: never zoomed out, so drawn in full.
+	Data.IsZoomedOut = UBangoYapEditorSettings::WrapIsZoomedOut(Context.IsZoomedOut);
 	Data.NodeText = Context.NodeText;
 	Data.TargetText = GetFieldText(Layout, TEXT("Target"));
 
@@ -313,6 +316,7 @@ void SBangoYapLineRow::Construct(const FArguments& InArgs)
 				.VAlign(VAlign_Top)
 				[
 					SNew(SBangoYapDetailSwitch)
+					.IsZoomedOut(Data.IsZoomedOut)
 					.HighDetail()
 					[
 						MakeSpeaker()
@@ -327,6 +331,7 @@ void SBangoYapLineRow::Construct(const FArguments& InArgs)
 					.HeightOverride(RowHeight)
 					[
 						SNew(SBangoYapDetailSwitch)
+						.IsZoomedOut(Data.IsZoomedOut)
 						.HighDetail()
 						[
 							MakeTextColumn()
@@ -346,6 +351,7 @@ void SBangoYapLineRow::Construct(const FArguments& InArgs)
 			.Padding(0, 3, 0, 0)
 			[
 				SNew(SBangoYapDetailSwitch)
+				.IsZoomedOut(Data.IsZoomedOut)
 				.HighDetail()
 				[
 					MakeTimeBar()

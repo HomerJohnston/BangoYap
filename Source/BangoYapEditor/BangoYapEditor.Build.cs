@@ -19,6 +19,7 @@ public class BangoYapEditor : ModuleRules
 			new string[]
 			{
 				"Engine",
+				"DeveloperSettings",
 				"Slate",
 				"SlateCore",
 				"InputCore",

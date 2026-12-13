@@ -145,6 +145,11 @@ public:
 		SLATE_ARGUMENT(bool, bHasDebug)
 		SLATE_ARGUMENT(bool, bDebugPassed)
 		SLATE_ARGUMENT(bool, bDebugRunning)
+		/**
+		 * Whether the graph is zoomed out (the context's IsZoomedOut, Bango v0.247): the slot number, condition and
+		 * progression are drawn plainly, and the Say if / Skip if button is left out (its space kept). Unset: never.
+		 */
+		SLATE_ARGUMENT(TFunction<bool()>, IsZoomedOut)
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs);

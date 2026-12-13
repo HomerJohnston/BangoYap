@@ -38,6 +38,12 @@ struct FBangoYapLineData
 	bool bDisabled = false;
 	/** Whether the row draws the progression toggles over its text (an entry's line: no, its entry's header has them). */
 	bool bShowsProgression = true;
+	/**
+	 * Whether the graph is zoomed out to Medium detail or further (the decorator context's IsZoomedOut, Bango v0.247):
+	 * the speaker, text column (the ID badge, the play button, the title) and time bar are drawn plainly then. Unset
+	 * (a drag picture): from the row's own scale.
+	 */
+	TFunction<bool()> IsZoomedOut;
 	/** An alternate entry's line (the same slot as the entry above): its text and title boxes are darker. */
 	bool bAlternate = false;
 
