@@ -50,6 +50,12 @@ public:
 	TArray<TArray<FText>>& GetPromptQueue(int64 InstanceId) { return PromptQueues.FindOrAdd(InstanceId); }
 	/** The instance's queue, taken out (empty if it has none). */
 	TArray<TArray<FText>> TakePromptQueue(int64 InstanceId);
+	/** How many options the instance has queued so far (0 with no queue). Doesn't make a queue. */
+	int32 GetQueuedPromptCount(int64 InstanceId) const
+	{
+		const TArray<TArray<FText>>* Queue = PromptQueues.Find(InstanceId);
+		return Queue ? FMath::Max(Queue->Num() - 1, 0) : 0; // its first row is the prompt's own
+	}
 	/** Drops the instance's queue (its script ended with the run open). */
 	void DropPromptQueue(int64 InstanceId) { PromptQueues.Remove(InstanceId); }
 

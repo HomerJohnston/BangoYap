@@ -1263,6 +1263,12 @@ namespace BangoYapPrivate
 			{
 				continue;
 			}
+			// <fallback> in a deferred prompt: only when nothing has been queued before it, by this block or an earlier
+			// one (so a fallback block goes last). Its block already offers it only when nothing else in it is eligible.
+			if (Call.IsEntryFallback(Entry) && Taken.Num() > 0)
+			{
+				continue;
+			}
 
 			// The entry's line as its Say would get it: a copy of this call with its target and arguments.
 			FBangoCommandCall LineCall = Call;
@@ -1876,6 +1882,32 @@ namespace BangoYapPrivate
 		}
 	}
 	// ============================================================================================
+	// QueuedPromptCount() -> int
+
+	static void RegisterQueuedPromptCount()
+	{
+		FBangoCommand Command;
+		Command.Signature = FBangoCommandSignature::Make(TEXT("QueuedPromptCount"))
+			.Returns(FBangoType::Int())
+			.InCategory(Category)
+			.Describe(TEXT("How many options Prompts(DEFERRED) blocks have queued so far for RunQueuedPrompts() (one per slot number). 0 when nothing is queued. For a deferred block's entry condition: `if (QueuedPromptCount() > 0)` offers an option only when another one was queued before it."));
+		// Not Pure: the answer changes as blocks queue options.
+
+		Command.Start = [](FBangoCommandCall& Call)
+		{
+			int32 Count = 0;
+			if (UBangoYapSubsystem* BangoYap = GetBangoYap(Call))
+			{
+				Count = BangoYap->GetQueuedPromptCount(Call.InstanceId);
+			}
+			Call.Result = FBangoValue::MakeInt(Count);
+			return EBangoCommandResult::Done;
+		};
+
+		Register(Command);
+	}
+
+	// ============================================================================================
 	// Said("GJU356") -> bool, SaidCount("GJU356") -> int
 
 	static void RegisterSaid()
@@ -1920,4 +1952,5 @@ void BangoYap::RegisterCommands()
 	RegisterRunQueuedPrompts();
 	RegisterSpeechFocus();
 	RegisterSaid();
+	RegisterQueuedPromptCount();
 }
