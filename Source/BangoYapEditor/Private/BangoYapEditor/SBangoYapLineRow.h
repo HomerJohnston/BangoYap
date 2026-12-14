@@ -81,6 +81,7 @@ public:
 		, _BorderSize(2)
 		, _bBorder(true)
 		, _bPrompt(false)
+		, _bAlternate(false)
 	{}
 		SLATE_ARGUMENT(BangoYapEditor::FCharacterRef, Character)
 		SLATE_ARGUMENT(FString, Mood)
@@ -90,6 +91,8 @@ public:
 		SLATE_ARGUMENT(bool, bBorder)
 		/** Prompts show the character's colour at full strength (Yap dims it on other nodes). */
 		SLATE_ARGUMENT(bool, bPrompt)
+		/** An alternate entry's line (the same slot as the entry above): its border is half as strong and half as saturated. */
+		SLATE_ARGUMENT(bool, bAlternate)
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs);
@@ -107,6 +110,7 @@ private:
 	FGameplayTag MoodTag;
 	int32 PortraitSize = 64;
 	bool bPrompt = false;
+	bool bAlternate = false;
 
 	/** The brush for the current portrait texture, kept in step with it as the asset changes. */
 	mutable FSlateBrush PortraitBrush;

@@ -141,6 +141,7 @@ void SBangoYapPortrait::Construct(const FArguments& InArgs)
 	MoodTag = FindMoodTag(InArgs._Mood);
 	PortraitSize = InArgs._PortraitSize;
 	bPrompt = InArgs._bPrompt;
+	bAlternate = InArgs._bAlternate;
 
 	PortraitBrush.DrawAs = ESlateBrushDrawType::Image;
 	PortraitBrush.ImageSize = FVector2D(PortraitSize, PortraitSize);
@@ -168,6 +169,8 @@ void SBangoYapPortrait::Construct(const FArguments& InArgs)
 		SNew(SImage)
 		.DesiredSizeOverride(FVector2D(PortraitSize, PortraitSize))
 		.Image(this, &SBangoYapPortrait::GetPortraitBrush)
+		// An alternate's portrait steps back with its border: half the strength. (A tint can't take the colour out of a texture.)
+		.ColorAndOpacity(FLinearColor(1.f, 1.f, 1.f, bAlternate ? 0.5f : 1.f))
 	];
 
 	Overlay->AddSlot()
@@ -230,6 +233,13 @@ FSlateColor SBangoYapPortrait::GetBorderColor() const
 	{
 		Color = BangoYapColor::Desaturate(Color, 0.25f);
 		Color.A *= 0.65f;
+	}
+
+	// An alternate (the same slot as the entry above) steps back: half the saturation, half the strength.
+	if (bAlternate)
+	{
+		Color = BangoYapColor::Desaturate(Color, 0.5f);
+		Color.A *= 0.5f;
 	}
 	return Color;
 }
@@ -407,7 +417,8 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeSpeaker()
 		.Mood(Data.bMoodIsLiteral ? Data.Mood : FString())
 		.PortraitSize(PortraitSize)
 		.BorderSize(PortraitBorder)
-		.bPrompt(Data.bPrompt);
+		.bPrompt(Data.bPrompt)
+		.bAlternate(Data.bAlternate);
 
 	TSharedRef<SWidget> Speaker = Portrait;
 	if (CanEdit())
@@ -472,6 +483,12 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeMoodIcon()
 	const bool bHasMood = !Data.Mood.IsEmpty();
 	const FString IconName = Data.bMoodIsLiteral ? Data.Mood : TEXT("Unknown");
 
+	// The default mood shows no icon. A row that can't be edited has nothing to click either.
+	if (!bHasMood && !CanEdit())
+	{
+		return SNullWidget::NullWidget;
+	}
+
 	FText MoodToolTip;
 	if (!bHasMood)
 	{
@@ -514,6 +531,12 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeMoodIcon()
 		.ContentPadding(0)
 		.MenuPlacement(MenuPlacement_CenteredBelowAnchor)
 		.ToolTipText(MoodToolTip)
+		// With the default mood, the button is only there while the mouse is over the row (or its menu is open), so a mood can still be picked.
+		.Visibility_Lambda([this, bHasMood]()
+		{
+			const bool bShown = bHasMood || IsHovered() || (MoodCombo.IsValid() && MoodCombo->IsOpen());
+			return bShown ? EVisibility::Visible : EVisibility::Collapsed;
+		})
 		.OnGetMenuContent(this, &SBangoYapLineRow::MakeMoodMenu)
 		.ButtonContent()
 		[
@@ -793,9 +816,19 @@ FText SBangoYapLineRow::GetDialogueText() const
 	return FText::FromString(Data.Text.Source);
 }
 
+/** An alternate's (the same slot as the entry above) text steps back with its portrait: half the strength. */
+static FLinearColor DimAlternateText(const FBangoYapLineData& Data, FLinearColor Color)
+{
+	if (Data.bAlternate)
+	{
+		Color.A *= 0.5f;
+	}
+	return Color;
+}
+
 FSlateColor SBangoYapLineRow::GetDialogueTextColor() const
 {
-	return Data.Text.bLiteral ? BangoYapColor::LightGray : BangoYapColor::LightYellow;
+	return DimAlternateText(Data, Data.Text.bLiteral ? BangoYapColor::LightGray : BangoYapColor::LightYellow);
 }
 
 FText SBangoYapLineRow::GetEmptyText() const
@@ -838,7 +871,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeDialogueText()
 				.Justification(ETextJustify::Center)
 				.Font(FBangoYapEditorStyle::DialogueFont())
 				.Text(this, &SBangoYapLineRow::GetEmptyText)
-				.ColorAndOpacity(BangoYapColor::White_Glass)
+				.ColorAndOpacity(DimAlternateText(Data, BangoYapColor::White_Glass))
 			]
 		];
 }
@@ -871,7 +904,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTitleText()
 				.ColorAndOpacity_Lambda([this, ShownTitle]()
 				{
 					const FTextValue& Title = ShownTitle();
-					return FSlateColor(Title.bLiteral || !Title.bPresent ? BangoYapColor::YellowGray : BangoYapColor::LightYellow);
+					return FSlateColor(DimAlternateText(Data, Title.bLiteral || !Title.bPresent ? BangoYapColor::YellowGray : BangoYapColor::LightYellow));
 				})
 			]
 			+ SOverlay::Slot()
@@ -882,7 +915,7 @@ TSharedRef<SWidget> SBangoYapLineRow::MakeTitleText()
 				.Visibility_Lambda([HasTitle]() { return HasTitle() ? EVisibility::Hidden : EVisibility::HitTestInvisible; })
 				.Font(FBangoYapEditorStyle::TitleFont())
 				.Text(LOCTEXT("TitleText_None", "Title Text (None)"))
-				.ColorAndOpacity(BangoYapColor::White_Glass)
+				.ColorAndOpacity(DimAlternateText(Data, BangoYapColor::White_Glass))
 			]
 		];
 }

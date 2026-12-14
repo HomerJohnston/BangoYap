@@ -6,7 +6,22 @@
 #include "Widgets/SCompoundWidget.h"
 
 class SComboButton;
+class UEdGraphNode;
 struct FBangoNodeDecoratorContext;
+
+/**
+ * An entry with no condition whose Say: / Show: button was clicked: its row reads Skip if / Hide if while its condition
+ * box is typed in, and what's typed is written wrapped in !( ). Nothing is written until then (BangoScripts refuses an
+ * empty `!()`), so leaving the box empty leaves the entry with no condition. Shared by the row's button and its
+ * condition box's writer.
+ */
+struct FBangoYapPendingSense
+{
+	bool bSkip = false;
+	/** Whether the box has had keyboard focus since the click (it gets it a frame later); once it loses it, bSkip is off. */
+	bool bSawFocus = false;
+	double ClickTime = 0.0;
+};
 
 /** Which block command a header is for. */
 enum class EBangoYapBlockKind : uint8
@@ -135,6 +150,8 @@ public:
 		SLATE_ARGUMENT(FString, ConditionText)
 		/** Each one undoable change (a refused one says why); unbound: not editable here. */
 		SLATE_ARGUMENT(TFunction<void(const FString&)>, SetCondition)
+		/** With no condition: what the button's click sets, and the condition box's writer reads; null: the click does nothing. */
+		SLATE_ARGUMENT(TSharedPtr<FBangoYapPendingSense>, PendingSense)
 		/** Sets the slot; false if it's refused. */
 		SLATE_ARGUMENT(TFunction<bool(int32)>, SetSlot)
 		/** Its node, so Enter in its slot badge can go on to the next entry's (unset: it doesn't). */
@@ -166,7 +183,7 @@ public:
 	/** What's inside the parentheses of a SayIf or SkipIf condition (trimmed); the condition itself for None. */
 	static FString GetConditionInner(const FString& Condition);
 	/** The Say if / Skip if button for Condition (a Prompt's option: Show if / Hide if; the null widget when it reads as neither). */
-	static TSharedRef<SWidget> MakeSenseButton(const FString& Condition, const TFunction<void(const FString&)>& SetCondition, bool bPrompt);
+	static TSharedRef<SWidget> MakeSenseButton(const FString& Condition, const TFunction<void(const FString&)>& SetCondition, bool bPrompt, const TSharedPtr<SWidget>& ConditionWidget = nullptr, const TSharedPtr<FBangoYapPendingSense>& PendingSense = nullptr);
 
 	/**
 	 * A Speech's or Prompts' rows area (IBangoNodeDecorator::MakeRowsArea): a row per entry (MakeRow), then a button

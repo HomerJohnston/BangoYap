@@ -555,6 +555,10 @@ TSharedRef<SWidget> SBangoYapBlockHeader::MakeNameBox()
 SBangoYapEntryRow::EConditionSense SBangoYapEntryRow::GetConditionSense(const FString& Condition)
 {
 	FString Text = Condition.TrimStartAndEnd();
+	if (Text.IsEmpty())
+	{
+		return EConditionSense::None; // no condition: always said
+	}
 	bool bNot = false;
 	if (Text.StartsWith(TEXT("!")))
 	{
@@ -635,12 +639,74 @@ FString SBangoYapEntryRow::GetConditionInner(const FString& Condition)
 	return Text.Mid(1, Text.Len() - 2).TrimStartAndEnd();
 }
 
-TSharedRef<SWidget> SBangoYapEntryRow::MakeSenseButton(const FString& Condition, const TFunction<void(const FString&)>& SetCondition, bool bPrompt)
+/**
+ * Opens the node's condition box for typing. The box (BangoScripts' SBangoGraphNode::MakeCaseValueBox) keeps its text
+ * box out of the tree until it's clicked, and only the node can open it (its mouse down handler does, then focuses the
+ * text box on the next frame), so this is that click: a left button press, given to the box itself.
+ */
+static void ClickConditionWidget(const TSharedRef<SWidget>& Widget)
+{
+	const FVector2D Center = Widget->GetTickSpaceGeometry().GetAbsolutePositionAtCoordinates(FVector2D(0.5f, 0.5f));
+	const FPointerEvent Press(0, Center, Center, TSet<FKey>({ EKeys::LeftMouseButton }), EKeys::LeftMouseButton, 0.0f, FModifierKeysState());
+	Widget->OnMouseButtonDown(Widget->GetTickSpaceGeometry(), Press);
+}
+
+TSharedRef<SWidget> SBangoYapEntryRow::MakeSenseButton(const FString& Condition, const TFunction<void(const FString&)>& SetCondition, bool bPrompt, const TSharedPtr<SWidget>& ConditionWidget, const TSharedPtr<FBangoYapPendingSense>& PendingSense)
 {
 	// Always shown: Skip if (Hide if) for a condition wrapped whole in !( ), else Say if (Show if).
-	const bool bSkip = GetConditionSense(Condition) == EConditionSense::SkipIf;
-	const bool bHasCondition = !Condition.TrimStartAndEnd().IsEmpty();
-	const bool bCanToggle = (bool)SetCondition && !(GEditor && GEditor->PlayWorld) && bHasCondition;
+	const EConditionSense Sense = GetConditionSense(Condition);
+	const bool bSkip = Sense == EConditionSense::SkipIf;
+	const bool bHasCondition = Sense != EConditionSense::None;
+	// Clickable with no condition too. There's nothing to wrap in !( ) yet then (and BangoScripts refuses an empty one),
+	// so the click makes it Skip if (Hide if) for now and opens the condition's box: what's typed is written in !( ).
+	const bool bCanEdit = (bool)SetCondition && !(GEditor && GEditor->PlayWorld);
+	const TWeakPtr<SWidget> WeakConditionWidget = ConditionWidget;
+
+	// Whether it's Skip if for now: from the click until the box is left (typed in: the node is drawn again, from
+	// what's written; left empty, or Escape: back to Say:).
+	const auto IsPendingSkip = [PendingSense, WeakConditionWidget]()
+	{
+		if (!PendingSense.IsValid() || !PendingSense->bSkip)
+		{
+			return false;
+		}
+		const TSharedPtr<SWidget> Box = WeakConditionWidget.Pin();
+		if (Box.IsValid() && Box->HasAnyUserFocusOrFocusedDescendants())
+		{
+			PendingSense->bSawFocus = true;
+			return true;
+		}
+		// Left, or never opened (the box takes focus the frame after the click).
+		if (PendingSense->bSawFocus || FSlateApplication::Get().GetCurrentTime() - PendingSense->ClickTime > 0.5)
+		{
+			PendingSense->bSkip = false;
+			PendingSense->bSawFocus = false;
+			return false;
+		}
+		return true;
+	};
+
+	const FText SkipTip = bPrompt
+		? LOCTEXT("Sense_HideTip", "The option is hidden while the condition holds (it's wrapped in !( )). Click to make it Show if (takes the !( ) off).")
+		: LOCTEXT("Sense_SkipTip", "Skipped if the condition holds (it's wrapped in !( )). Click to make it Say if (takes the !( ) off).");
+	const FText Tip = !bHasCondition
+		? (bPrompt ? LOCTEXT("Sense_ShowAlwaysTip", "The option is always shown: it has no condition. Click to type one it's hidden by (Hide if).")
+			: LOCTEXT("Sense_SayAlwaysTip", "Always said: it has no condition. Click to type one it's skipped by (Skip if)."))
+		: bSkip ? SkipTip
+		: bPrompt ? LOCTEXT("Sense_ShowTip", "The option is shown while the condition holds. Click to make it Hide if (wraps it in !( )).")
+		: LOCTEXT("Sense_SayTip", "Said if the condition holds. Click to make it Skip if (wraps it in !( )).");
+	const FText PendingTip = bPrompt
+		? LOCTEXT("Sense_HidePendingTip", "Hide if: the condition typed is written in !( ). Left empty, the option has no condition.")
+		: LOCTEXT("Sense_SkipPendingTip", "Skip if: the condition typed is written in !( ). Left empty, the entry has no condition.");
+
+	const FText SkipText = bPrompt ? LOCTEXT("Sense_Hide", "Hide if:") : LOCTEXT("Sense_Skip", "Skip if:");
+	// No condition: just Say: (Show:), as there's no if.
+	const FText SenseText = bSkip ? SkipText
+		: bPrompt ? (bHasCondition ? LOCTEXT("Sense_Show", "Show if:") : LOCTEXT("Sense_ShowAlways", "Show:"))
+		: (bHasCondition ? LOCTEXT("Sense_Say", "Say if:") : LOCTEXT("Sense_SayAlways", "Say:"));
+	// Skip if / Hide if in the flags' colour (as `once` on the line's badge); Say if / Show if green; no condition
+	// (Say: / Show:) gray.
+	const FLinearColor SenseColor = bSkip ? BangoYapColor::LightOrange : bHasCondition ? BangoYapColor::LightGreen : BangoYapColor::LightGray.CopyWithNewOpacity(0.5f);
 	
 	return SNew(SBox)
 	.MinDesiredWidth(42)
@@ -649,14 +715,23 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeSenseButton(const FString& Condition,
 		.Cursor(EMouseCursor::Default)
 		.ButtonStyle(&FBangoYapEditorStyle::Get().GetWidgetStyle<FButtonStyle>(FBangoYapEditorStyle::ButtonStyle_RowControls))
 		.ContentPadding(FMargin(2, 1))
-		.IsEnabled(bCanToggle)
-		.ToolTipText(bPrompt
-			? (bSkip ? LOCTEXT("Sense_HideTip", "The option is hidden while the condition holds (it's wrapped in !( )). Click to make it Show if (takes the !( ) off).")
-				: LOCTEXT("Sense_ShowTip", "The option is shown while the condition holds. Click to make it Hide if (wraps it in !( ))."))
-			: (bSkip ? LOCTEXT("Sense_SkipTip", "Skipped if the condition holds (it's wrapped in !( )). Click to make it Say if (takes the !( ) off).")
-				: LOCTEXT("Sense_SayTip", "Said if the condition holds. Click to make it Skip if (wraps it in !( )).")))
-		.OnClicked_Lambda([Condition, SetCondition]()
+		.IsEnabled(bCanEdit)
+		.ToolTipText_Lambda([IsPendingSkip, Tip, PendingTip]() { return IsPendingSkip() ? PendingTip : Tip; })
+		.OnClicked_Lambda([Condition, SetCondition, bHasCondition, WeakConditionWidget, PendingSense]()
 		{
+			if (!bHasCondition)
+			{
+				// Nothing to wrap yet: Skip if for now, and into the condition's box.
+				const TSharedPtr<SWidget> Box = WeakConditionWidget.Pin();
+				if (Box.IsValid() && PendingSense.IsValid())
+				{
+					PendingSense->bSkip = true;
+					PendingSense->bSawFocus = false;
+					PendingSense->ClickTime = FSlateApplication::Get().GetCurrentTime();
+					ClickConditionWidget(Box.ToSharedRef());
+				}
+				return FReply::Handled();
+			}
 			if (SetCondition)
 			{
 				SetCondition(ToggleConditionSense(Condition));
@@ -666,13 +741,9 @@ TSharedRef<SWidget> SBangoYapEntryRow::MakeSenseButton(const FString& Condition,
 		.HAlign(HAlign_Center)
 		[
 			SNew(STextBlock)
-			// No condition: just Say: (Show:), as there's no if.
-			.Text(bPrompt
-				? (bSkip ? LOCTEXT("Sense_Hide", "Hide if:") : (bHasCondition ? LOCTEXT("Sense_Show", "Show if:") : LOCTEXT("Sense_ShowAlways", "Show:")))
-				: (bSkip ? LOCTEXT("Sense_Skip", "Skip if:") : (bHasCondition ? LOCTEXT("Sense_Say", "Say if:") : LOCTEXT("Sense_SayAlways", "Say:"))))
+			.Text_Lambda([IsPendingSkip, SenseText, SkipText]() { return IsPendingSkip() ? SkipText : SenseText; })
 			.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
-			// Skip if / Hide if in the flags' colour (as `once` on the line's badge).
-			.ColorAndOpacity(bSkip ? BangoYapColor::LightOrange : BangoYapColor::LightGray)
+			.ColorAndOpacity_Lambda([IsPendingSkip, SenseColor]() { return FSlateColor(IsPendingSkip() ? BangoYapColor::LightOrange : SenseColor); })
 		]
 	];
 	
@@ -757,7 +828,7 @@ namespace BangoYapEntryRowPrivate
 	}
 
 	/**
-	 * A flag the flags button sets: <once> and <fallback> (every entry's: Bit, set with SetEntryFlag), or one the block
+	 * A flag the flags button sets: <once>, <tailOnly> and <fallback> (every entry's: Bit, set with SetEntryFlag), or one the block
 	 * command declares (Bit 0: set by name with SetEntryCustomFlag; Prompts' <showOnce>).
 	 */
 	struct FEntryFlagItem
@@ -773,7 +844,7 @@ namespace BangoYapEntryRowPrivate
 		bool bMisplaced = false;
 	};
 
-	/** An entry's flags, for the flags button: every flag it may have (once, the command's own, fallback), and which it has. */
+	/** An entry's flags, for the flags button: every flag it may have (once, the command's own, tailOnly, fallback), and which it has. */
 	struct FEntryFlags
 	{
 		TArray<FEntryFlagItem> Items;
@@ -807,6 +878,23 @@ namespace BangoYapEntryRowPrivate
 			Item.ToolTip = Info.ToolTip;
 			Item.Excludes = Info.Excludes;
 		}
+
+		// Tail only: fallback's opposite (they exclude each other). Not the first entry: there, only listed while set.
+		bool bTailAllowed = false;
+		for (int32 Above = 0; Above < Entry && !bTailAllowed; ++Above)
+		{
+			bTailAllowed = !(Context.EntryDisabled.IsValidIndex(Above) && Context.EntryDisabled[Above]);
+		}
+		FEntryFlagItem& TailOnly = Out.Items.AddDefaulted_GetRef();
+		TailOnly.Name = TEXT("tailOnly");
+		TailOnly.Bit = Bango::GraphEntryTailOnly;
+		TailOnly.Label = LOCTEXT("EntryRow_TailOnly", "tail only");
+		TailOnly.ToolTip = bTailAllowed
+			? (bPrompt ? LOCTEXT("EntryRow_TailOnlyTipPrompt", "Tail only: shown only when an option above it is shown, or has been picked.")
+				: LOCTEXT("EntryRow_TailOnlyTip", "Tail only: eligible only when a line above it is, or has been said."))
+			: LOCTEXT("EntryRow_TailOnlyMisplacedTip", "Tail only: needs an entry above it, so the first entry can't be one. Click to take it off.");
+		TailOnly.bMisplaced = !bTailAllowed;
+		TailOnly.Excludes.Add(TEXT("fallback"));
 
 		FEntryFlagItem& Fallback = Out.Items.AddDefaulted_GetRef();
 		Fallback.Name = TEXT("fallback");
@@ -852,6 +940,10 @@ namespace BangoYapEntryRowPrivate
 		{
 			Out.Current.AddUnique(Name);
 		}
+		if ((Bits & Bango::GraphEntryTailOnly) != 0)
+		{
+			Out.Current.Add(TEXT("tailOnly"));
+		}
 		if ((Bits & Bango::GraphEntryFallback) != 0)
 		{
 			Out.Current.Add(TEXT("fallback"));
@@ -859,7 +951,7 @@ namespace BangoYapEntryRowPrivate
 		return Out;
 	}
 
-	/** Sets one flag of the entry (once and fallback by their bit, the command's own by name). */
+	/** Sets one flag of the entry (once, tailOnly and fallback by their bit, the command's own by name). */
 	using FSetEntryFlagItem = TFunction<void(const FEntryFlagItem& Item, bool bOn)>;
 
 	FSetEntryFlagItem MakeSetEntryFlagItem(const FBangoNodeDecoratorContext& Context, int32 Entry)
@@ -1114,6 +1206,9 @@ TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Co
 	// The condition as written.
 	const FString ConditionText = Context.EntryConditions.IsValidIndex(Entry) ? Context.EntryConditions[Entry] : FString();
 
+	// With no condition: set by the Say: / Show: button's click, read as what's typed in the box is written.
+	const TSharedRef<FBangoYapPendingSense> PendingSense = MakeShared<FBangoYapPendingSense>();
+
 	TSharedPtr<SWidget> Condition;
 	if (Context.MakeEntryConditionWidgetWithView)
 	{
@@ -1134,8 +1229,17 @@ TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Co
 		}
 		else
 		{
-			// The whole condition, written as typed (Write unbound).
+			// The whole condition, written as typed; but in !( ) if the button made it Skip if first (typed empty: no
+			// condition, as before).
 			View.Shown = ConditionText;
+			View.Write = [PendingSense](const FString& Typed) -> FString
+			{
+				const bool bSkip = PendingSense->bSkip;
+				PendingSense->bSkip = false;
+				PendingSense->bSawFocus = false;
+				const FString Inner = Typed.TrimStartAndEnd();
+				return bSkip && !Inner.IsEmpty() ? FString::Printf(TEXT("!(%s)"), *Inner) : Typed;
+			};
 		}
 		Condition = Context.MakeEntryConditionWidgetWithView(Entry, View);
 	}
@@ -1218,6 +1322,7 @@ TSharedRef<SWidget> SBangoYapEntryRow::Make(const FBangoNodeDecoratorContext& Co
 		.ProgressionWidget(Progression)
 		.ConditionText(ConditionText)
 		.SetCondition(SetCondition)
+		.PendingSense(Context.MakeEntryConditionWidgetWithView ? TSharedPtr<FBangoYapPendingSense>(PendingSense) : nullptr)
 		.SetSlot(SetSlot)
 		.GraphNode(Context.GraphNode)
 		.SetGoto(SetGoto)
@@ -1249,6 +1354,7 @@ TFunction<TSharedRef<SWidget>()> SBangoYapEntryRow::MakeDragVisual(const FBangoN
 		Line->SetFieldValue = nullptr;
 		Line->IsZoomedOut = nullptr;
 		Line->bShowsProgression = false;
+		Line->bAlternate = bContinues;
 	}
 
 	return [BlockData, ConditionText, bDisabled, Slot, IdText, Goto, Flags, bContinues, EntryFlags, Line, Entry]() -> TSharedRef<SWidget>
@@ -1487,7 +1593,7 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 		[
 			SNew(SBorder)
 			.BorderImage(FBangoYapEditorStyle::GetBrush(FBangoYapEditorStyle::Box_SolidWhite_Rounded))
-			.BorderBackgroundColor(BadgeColor.CopyWithNewOpacity(bContinues ? 0.25f : 0.6f))
+			.BorderBackgroundColor(BadgeColor.CopyWithNewOpacity(bContinues ? 0.1f : 0.6f))
 			.HAlign(HAlign_Fill)
 			.VAlign(VAlign_Center)
 			.Padding(FMargin(0, 0))
@@ -1588,7 +1694,7 @@ void SBangoYapEntryRow::Construct(const FArguments& InArgs)
 		: FullCondition;
 
 	// The button (Say if / Skip if) and the progression toggles: left out, their space kept (an empty box their size).
-	const TSharedRef<SWidget> PlainSense = Plain(MakeSenseButton(InArgs._ConditionText, InArgs._SetCondition, bPrompt));
+	const TSharedRef<SWidget> PlainSense = Plain(MakeSenseButton(InArgs._ConditionText, InArgs._SetCondition, bPrompt, InArgs._ConditionWidget, InArgs._PendingSense));
 	const TSharedRef<SWidget> PlainProgression = InArgs._ProgressionWidget.IsValid() ? Plain(InArgs._ProgressionWidget.ToSharedRef()) : SNullWidget::NullWidget;
 
 	const bool bDim = InArgs._bDisabled || (InArgs._bHasDebug && !InArgs._bDebugPassed);
